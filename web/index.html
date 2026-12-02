@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pong Arena 관전</title>
+<!--
+  퐁 아레나 웹 관전 페이지 (F-18, F-20)
+  - 외부 라이브러리/CDN 없음 (핫스팟·오프라인에서도 동작)
+  - 파일로 열거나(file://) 주소 뒤에 ?mock 을 붙이면 가짜 데이터로 동작
+
+  GET /state 응답 형식 (C 서버와 맞출 것)
+  {
+    "mode":   "1P" | "2P",
+    "state":  "MENU" | "NAME" | "COUNTDOWN" | "PLAYING" | "GAMEOVER" | "RANK" | "WINNER",
+    "score":  21,          // 1P 레벨 가중 점수
+    "level":  3,           // 1P 레벨
+    "lives":  [4, 5],      // [1P, 2P] 남은 목숨(LED)
+    "ball":   [12, 7],     // [x, y]  0~23, 0~15
+    "paddle": [6, 9],      // [왼쪽 y, 오른쪽 y]  패들 위쪽 끝
+    "paddle_len": 3,
+    "countdown": 3,        // COUNTDOWN 일 때
+    "name": "AB_",         // NAME 일 때 입력 중인 이니셜
+    "rank": 2,             // RANK 일 때 순위 (0 이면 순위권 밖)
+    "winner": 1            // WINNER 일 때 1 또는 2
+  }
+-->
+<style>
+  :root {
+    --bg: #0e0f12; --panel: #17191e; --line: #262a31;
+    --text: #e8eaed; --muted: #8a9099;
+    --led-on: #ff3b30; --led-off: #2a2d33; --live: #34c759;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  }
+  main { max-width: 480px; margin: 0 auto; padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: .5px; }
+  .live { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .live.on { color: var(--live); }
+  .live.on::before { background: var(--live); }
+  .status { margin: 12px 0; color: var(--muted); font-size: 15px; }
+  .stage {
+    position: relative; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 10px;
+  }
+  canvas { display: block; width: 100%; height: auto; }
+  .overlay {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    flex-direction: column; gap: 6px; text-align: center;
+    background: rgba(14, 15, 18, .82); border-radius: 12px; font-size: 18px;
+  }
+  .overlay.show { display: flex; }
+  .overlay .big { font-size: 64px; font-weight: 700; }
+  .overlay .sub { font-size: 14px; color: var(--muted); }
+  .stats {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px;
+  }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .card .label { font-size: 12px; color: var(--muted); }
+  .card .value { font-size: 26px; font-weight: 700; margin-top: 2px; }
+  .leds { display: flex; gap: 6px; margin-top: 8px; }
+  .leds span { width: 14px; height: 14px; border-radius: 50%; background: var(--led-off); }
+  .leds span.on { background: var(--led-on); box-shadow: 0 0 6px var(--led-on); }
+  a.rank {
+    display: block; margin-top: 14px; padding: 12px; text-align: center; border-radius: 12px;
+    background: var(--panel); border: 1px solid var(--line); color: var(--text); text-decoration: none;
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>PONG ARENA</h1>
+    <span id="live" class="live">연결 중</span>
+  </header>
+
+  <div id="status" class="status">-</div>
+
+  <div class="stage">
+    <canvas id="field" width="480" height="320"></canvas>
+    <div id="overlay" class="overlay"></div>
+  </div>
+
+  <div id="stats" class="stats"></div>
+
+  <a class="rank" href="/rank">랭킹 보기 →</a>
+</main>
+
+<script>
+const COLS = 24, ROWS = 16;
+const POLL_MS = 500;
+const MOCK = location.protocol === 'file:' || new URLSearchParams(location.search).has('mock');
+
+const $ = id => document.getElementById(id);
+const cv = $('field'), ctx = cv.getContext('2d');
+
+const STATE_TEXT = {
+  MENU: '메뉴', NAME: '이름 입력', COUNTDOWN: '카운트다운', PLAYING: '경기 진행',
+  GAMEOVER: '게임 오버', RANK: '랭킹 저장', WINNER: '경기 종료',
+};
+
+/* ---------- 경기장 그리기 (F-20) ---------- */
+function drawField(s) {
+  const cell = cv.width / COLS;
+  ctx.clearRect(0, 0, cv.width, cv.height);
+
+  const on = new Set();
+  if (s.ball) on.add(s.ball[0] + ',' + s.ball[1]);
+  const len = s.paddle_len || 3;
+  if (s.paddle) {
+    for (let i = 0; i < len; i++) on.add('0,' + (s.paddle[0] + i));
+    if (s.mode === '2P')
+      for (let i = 0; i < len; i++) on.add((COLS - 1) + ',' + (s.paddle[1] + i));
+  }
+  // 1P 는 오른쪽이 벽
+  if (s.mode === '1P')
+    for (let y = 0; y < ROWS; y++) on.add((COLS - 1) + ',' + y);
+
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < COLS; x++) {
+      const lit = on.has(x + ',' + y);
+      ctx.fillStyle = lit ? '#ff3b30' : '#2a2d33';
+      ctx.beginPath();
+      ctx.arc((x + .5) * cell, (y + .5) * cell, cell * .38, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+/* ---------- 상태별 오버레이 ---------- */
+function overlayHtml(s) {
+  switch (s.state) {
+    case 'MENU':      return '<div>대기 중</div><div class="sub">플레이어가 모드를 고르고 있어요</div>';
+    case 'NAME':      return '<div class="sub">이니셜 입력 중</div><div class="big">' + esc(s.name || '___') + '</div>';
+    case 'COUNTDOWN': return '<div class="big">' + (s.countdown ?? '') + '</div>';
+    case 'GAMEOVER':  return '<div>게임 오버</div><div class="big">' + s.score + '</div><div class="sub">레벨 ' + s.level + '</div>';
+    case 'RANK':      return s.rank > 0
+                        ? '<div>' + s.rank + '위 기록!</div><div class="big">' + s.score + '</div>'
+                        : '<div>순위권 밖</div><div class="big">' + s.score + '</div>';
+    case 'WINNER':    return '<div class="big">' + s.winner + 'P</div><div>승리!</div>';
+    default:          return '';
+  }
+}
+
+/* ---------- 점수/목숨 카드 ---------- */
+function leds(n) {
+  let h = '<div class="leds">';
+  for (let i = 0; i < 5; i++) h += '<span class="' + (i < n ? 'on' : '') + '"></span>';
+  return h + '</div>';
+}
+function statsHtml(s) {
+  const lives = s.lives || [0, 0];
+  if (s.mode === '2P') {
+    return '<div class="card"><div class="label">1P 목숨</div>' + leds(lives[0]) + '</div>'
+         + '<div class="card"><div class="label">2P 목숨</div>' + leds(lives[1]) + '</div>';
+  }
+  return '<div class="card"><div class="label">점수</div><div class="value">' + (s.score ?? 0) + '</div></div>'
+       + '<div class="card"><div class="label">레벨</div><div class="value">' + (s.level ?? 1) + '</div></div>'
+       + '<div class="card" style="grid-column: span 2"><div class="label">목숨</div>' + leds(lives[0]) + '</div>';
+}
+
+function esc(t) { return String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+function render(s) {
+  $('status').textContent = (s.mode ? s.mode + ' 모드 · ' : '') + (STATE_TEXT[s.state] || s.state);
+  drawField(s);
+  const html = overlayHtml(s);
+  $('overlay').innerHTML = html;
+  $('overlay').classList.toggle('show', html !== '');
+  $('stats').innerHTML = statsHtml(s);
+}
+
+function setLive(ok) {
+  $('live').classList.toggle('on', ok);
+  $('live').textContent = ok ? (MOCK ? 'MOCK' : 'LIVE') : '연결 끊김';
+}
+
+/* ---------- 폴링: 응답을 받은 뒤 다음 요청 (요청이 쌓이지 않음) ---------- */
+async function tick() {
+  try {
+    const s = MOCK ? mockState() : await (await fetch('/state', { cache: 'no-store' })).json();
+    setLive(true);
+    render(s);
+  } catch (e) {
+    setLive(false);
+  }
+  setTimeout(tick, MOCK ? 100 : POLL_MS);
+}
+
+/* ---------- 가짜 데이터 (파이 없이 화면 개발용) ----------
+   ?mock      : 1P → 2P → 1P ... 번갈아 보여 줌
+   ?mock=1p   : 1P 만
+   ?mock=2p   : 2P 만                                         */
+const MOCK_ONLY = (new URLSearchParams(location.search).get('mock') || '').toUpperCase(); // '', '1P', '2P'
+const m = {};
+function mockReset(mode) {
+  Object.assign(m, {
+    mode, t: 0, x: 12, y: 4, dx: 1, dy: 1,
+    hits: 0, score: 0, lives: [5, mode === '2P' ? 5 : 0],
+    state: 'COUNTDOWN', cd: 3, winner: 0,
+  });
+}
+mockReset(MOCK_ONLY === '2P' ? '2P' : '1P');
+
+const paddleY = y => Math.max(0, Math.min(ROWS - 3, y - 1));   // 공을 따라가는 패들
+
+function mockState() {
+  m.t++;
+  if (m.state === 'COUNTDOWN') {
+    if (m.t % 10 === 0) m.cd--;
+    if (m.cd === 0) m.state = 'PLAYING';
+
+  } else if (m.state === 'PLAYING') {
+    m.x += m.dx; m.y += m.dy;
+    if (m.y <= 0 || m.y >= ROWS - 1) m.dy = -m.dy;
+
+    if (m.x <= 1) {                                        // 왼쪽(1P) 패들
+      if (Math.random() < 0.85) {
+        m.hits++;
+        if (m.mode === '1P') m.score += Math.floor(m.hits / 5) + 1;   // 레벨 가중 점수
+      } else {
+        m.lives[0]--;
+      }
+      m.dx = 1;
+    }
+    if (m.x >= COLS - 2) {                                 // 오른쪽: 1P 는 벽, 2P 는 2P 패들
+      if (m.mode === '2P' && Math.random() >= 0.85) m.lives[1]--;
+      m.dx = -1;
+    }
+
+    if (m.mode === '1P' && m.lives[0] === 0) { m.state = 'GAMEOVER'; m.t = 0; }
+    if (m.mode === '2P' && (m.lives[0] === 0 || m.lives[1] === 0)) {
+      m.winner = m.lives[0] === 0 ? 2 : 1;                 // 상대 LED 를 먼저 다 끈 쪽이 승리
+      m.state = 'WINNER'; m.t = 0;
+    }
+
+  } else if ((m.state === 'GAMEOVER' || m.state === 'WINNER') && m.t > 30) {
+    const next = MOCK_ONLY || (m.mode === '1P' ? '2P' : '1P');
+    mockReset(next);
+  }
+
+  return {
+    mode: m.mode, state: m.state, score: m.score,
+    level: Math.floor(m.hits / 5) + 1,
+    lives: m.lives.slice(), ball: [m.x, m.y],
+    paddle: [paddleY(m.y), paddleY(m.y)], paddle_len: 3,
+    countdown: m.cd, winner: m.winner,
+  };
+}
+
+tick();
+</script>
+</body>
+</html>
