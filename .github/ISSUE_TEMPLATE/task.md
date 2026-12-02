@@ -1,5 +1,5 @@
 ---
-name: 작업
+name: 작업 (Task)
 about: 구현·문서·환경 설정 등 할 일을 등록합니다
 title: ""
 labels: ""
