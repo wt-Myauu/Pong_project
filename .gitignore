@@ -1,0 +1,23 @@
+# 응용 프로그램 빌드 결과
+app/*.o
+app/pong
+app/ranking.txt
+
+# 커널 모듈 빌드 결과
+*.ko
+*.o
+*.mod
+*.mod.c
+*.mod.o
+.*.cmd
+.tmp_versions/
+Module.symvers
+modules.order
+
+# xxd 로 만든 헤더 (web/index.html 에서 자동 생성)
+app/index_html.h
+
+# 에디터·OS
+.vscode/
+.DS_Store
+Thumbs.db
