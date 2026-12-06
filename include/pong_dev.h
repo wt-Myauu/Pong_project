@@ -20,7 +20,7 @@ typedef uint16_t __u16;
 #endif
 
 /* ---------- 장치 파일 (요구사항 2.2 표와 같게) ---------- */
-#define MATRIX_MAJOR   240   /* /dev/matrix                 */
+#define MATRIX_MAJOR   240   /* /dev/matrix (드라이버는 자동 배정으로 바꿔서 이 값을 안 씀) */
 #define ROTARY_MAJOR   241   /* /dev/rotary0, /dev/rotary1  */
 #define BUTTON_MAJOR   242   /* /dev/button0, /dev/button1  */
 #define LED_MAJOR      243   /* /dev/led                    */
@@ -40,7 +40,16 @@ typedef uint16_t __u16;
 #define MATRIX_COLS    24
 #define MATRIX_ROWS    16
 #define MATRIX_BYTES   (MATRIX_COLS * MATRIX_ROWS / 8)   /* 48 */
-/* TODO(M1): 비트 순서 확정 (행 우선? 열 우선? MSB 가 왼쪽?) */
+#define MATRIX_ROW_BYTES (MATRIX_COLS / 8)               /* 한 행 = 3바이트 */
+/*
+ * 비트 순서 (확정): 행 우선, 한 행에 3바이트, 각 바이트는 MSB 가 왼쪽
+ *   (x, y) 칸 = bmp[y * MATRIX_ROW_BYTES + x / 8] 의 (0x80 >> (x % 8)) 비트
+ *   x = 0(왼쪽) ~ 23(오른쪽), y = 0(위) ~ 15(아래), 1 = 켜짐
+ *   예) bmp[0] = 0x80 이면 맨 왼쪽 위 한 칸만 켜짐
+ * write() 로 48바이트보다 적게 보내면 나머지는 꺼진 칸으로 처리함
+ */
+#define MATRIX_MAGIC   'M'
+#define MATRIX_CLEAR   _IO(MATRIX_MAGIC, 0)   /* 화면 전체 끄기 */
 
 /* ---------- 로터리: read() 로 회전량 받기 ---------- */
 struct rotary_data {
