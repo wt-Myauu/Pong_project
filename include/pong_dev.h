@@ -69,7 +69,10 @@ struct rotary_data {
 /* ---------- LCD: ioctl + write() ---------- */
 #define LCD_MAGIC      'L'
 #define LCD_CLEAR      _IO(LCD_MAGIC, 0)
-#define LCD_SET_CURSOR _IOW(LCD_MAGIC, 1, int)   /* (줄 << 8) | 칸 */
-/* 글자는 write() 로 보낸다 */
+/*
+ * 글자는 write() 로 32바이트를 보낸다 (교수님 실습 lcd.c 방식)
+ *   buf[0~15] = 1행, buf[16~31] = 2행. 32바이트보다 적게 보내면 나머지는 공백
+ *   예) write(fd, "SCORE:  12      LEVEL: 3        ", 32);
+ */
 
 #endif /* PONG_DEV_H */
