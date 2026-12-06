@@ -10,8 +10,8 @@
  *   응용 프로그램이 read() 하면 그 값을 넘겨준다.
  *
  * [장치 파일]
- *   /dev/rotary0 : 1P 엔코더  (CLK = GPIO23, DT = GPIO24)
- *   /dev/rotary1 : 2P 엔코더  (CLK = GPIO20, DT = GPIO21)
+ *   /dev/rotary0 : 1P 엔코더  (CLK = GPIO19, DT = GPIO26)
+ *   /dev/rotary1 : 2P 엔코더  (CLK = GPIO16, DT = GPIO12)
  *
  *   메이저 번호 = "어떤 드라이버인지"           → 241 (pong_dev.h 의 ROTARY_MAJOR)
  *   마이너 번호 = "그 드라이버의 몇 번째 장치인지" → 0 = 1P, 1 = 2P
@@ -74,8 +74,8 @@
                                 * REG0(0xE4) = GPIO 0~15, REG1(0xE8) = GPIO 16~31 */
 
 /* 엔코더 핀 번호 (BCM 번호). 배열 인덱스 0 = 1P, 1 = 2P */
-static const int clk_pin[NUM_ROTARY] = { 23, 20 };   /* CLK = A 신호 */
-static const int dt_pin[NUM_ROTARY]  = { 24, 21 };   /* DT  = B 신호 */
+static const int clk_pin[NUM_ROTARY] = { 19, 16 };   /* CLK = A 신호 */
+static const int dt_pin[NUM_ROTARY]  = { 26, 12 };   /* DT  = B 신호 */
 
 
 /* ============================================================================
