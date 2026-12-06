@@ -21,3 +21,8 @@ app/index_html.h
 .vscode/
 .DS_Store
 Thumbs.db
+
+# 테스트 프로그램 빌드 결과
+tests/*
+!tests/*.c
+!tests/Makefile
