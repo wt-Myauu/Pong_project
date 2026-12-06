@@ -12,7 +12,7 @@
 obj-m += rotary.o
 
 # 공용 헤더 pong_dev.h 위치
-ccflags-y += -I$(src)/../include
+ccflags-y += -I$(src)/../../include
 
 # ---- 각자 VM 환경에 맞게 바꾸는 값 (명령줄에서 덮어쓰기 가능) ----
 # KDIR          : 라즈베리 파이 커널 소스 경로
