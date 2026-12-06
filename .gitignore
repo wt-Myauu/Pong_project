@@ -31,3 +31,5 @@ tests/*
 drivers/matrix/test/matrix/test_matrix
 drivers/matrix/test/single/test_matrix_single
 local_docs
+
+reference file
