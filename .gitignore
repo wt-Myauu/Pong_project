@@ -22,10 +22,8 @@ app/index_html.h
 .DS_Store
 Thumbs.db
 
-# 테스트 프로그램 빌드 결과
-tests/*
-!tests/*.c
-!tests/Makefile
+# 로터리 테스트 프로그램 (drivers/rotary/test/.gitignore 에도 있음)
+drivers/rotary/test/test_rotary
 
 # 매트릭스 테스트 프로그램
 drivers/matrix/test/matrix/test_matrix

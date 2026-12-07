@@ -10,7 +10,8 @@
  * [사용법] 라즈베리 파이에서
  *   sudo insmod rotary.ko
  *   sudo ./test_rotary
- *   → 1P·2P 엔코더를 돌리면 돌린 칸 수와 누적 위치가 출력된다. Ctrl+C 로 종료.
+ *   → 1P·2P 엔코더를 돌리면 돌린 칸 수와 누적 위치가, 노브를 누르면 누른 횟수가
+ *     출력된다. Ctrl+C 로 종료.
  *
  * [확인할 것]
  *   1) 시계 방향은 +, 반시계 방향은 - 로 나오는가
@@ -19,6 +20,8 @@
  *      → 한 칸에 2 씩 바뀌거나 반 칸에 1 씩 바뀌면 steps_per_detent=2 로 다시 적재
  *   3) 1P 를 돌렸는데 2P 값이 바뀌지 않는가 (반대도 확인)
  *      → 바뀌면 배선(핀 번호)을 확인
+ *   4) 노브를 한 번 누르면 "누름 1" 이 딱 한 번만 나오는가
+ *      → 2번 이상 나오면: sudo rmmod rotary && sudo insmod rotary.ko debounce_ms=30
  * ============================================================================
  */
 #include <stdio.h>
@@ -55,7 +58,7 @@ int main(void)
 	}
 
 	signal(SIGINT, on_sigint);
-	printf("엔코더를 돌려 보세요. (Ctrl+C 로 종료)\n");
+	printf("엔코더를 돌리거나 눌러 보세요. (Ctrl+C 로 종료)\n");
 
 	/* 2. 10ms 마다 두 엔코더를 읽어서, 돌린 게 있으면 출력 */
 	while (running) {
@@ -72,6 +75,10 @@ int main(void)
 			if (d.delta != 0) {          /* 0 이면 안 돌린 것이라 출력 생략 */
 				pos[i] += d.delta;
 				printf("%dP: %+d  (누적 %d)\n", i + 1, (int)d.delta, pos[i]);
+				fflush(stdout);
+			}
+			if (d.pressed != 0) {        /* 노브를 누른 경우 */
+				printf("%dP: 누름 %d\n", i + 1, (int)d.pressed);
 				fflush(stdout);
 			}
 		}
