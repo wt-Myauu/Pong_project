@@ -2,16 +2,18 @@
 /*
  * ============================================================================
  *  rotary.c — 로터리 엔코더 커널 드라이버 (담당: 김준식)
- *  관련 요구사항: F-03 (로터리로 패들 이동), N-02 (약 1ms 주기로 읽기)
+ *  관련 요구사항: F-01·F-06 (눌러서 결정), F-03 (로터리로 패들 이동),
+ *               N-02 (약 1ms 주기로 읽기)
  * ============================================================================
  *
  * [이 드라이버가 하는 일]
- *   1P·2P 로터리 엔코더 2개가 "어느 방향으로 몇 칸" 돌았는지 세어 두었다가,
- *   응용 프로그램이 read() 하면 그 값을 넘겨준다.
+ *   1P·2P 로터리 엔코더 2개가 "어느 방향으로 몇 칸" 돌았는지, 그리고
+ *   노브를 "몇 번 눌렀는지"(SW) 세어 두었다가, 응용 프로그램이 read() 하면 넘겨준다.
+ *   버튼을 따로 달 자리가 없어서 로터리 누름을 버튼으로 쓴다.
  *
  * [장치 파일]
- *   /dev/rotary0 : 1P 엔코더  (CLK = GPIO19, DT = GPIO26)
- *   /dev/rotary1 : 2P 엔코더  (CLK = GPIO16, DT = GPIO12)
+ *   /dev/rotary0 : 1P 엔코더  (CLK = GPIO19, DT = GPIO26, SW = GPIO21)
+ *   /dev/rotary1 : 2P 엔코더  (CLK = GPIO16, DT = GPIO12, SW = GPIO20)
  *
  *   메이저 번호 = "어떤 드라이버인지"           → 241 (pong_dev.h 의 ROTARY_MAJOR)
  *   마이너 번호 = "그 드라이버의 몇 번째 장치인지" → 0 = 1P, 1 = 2P
@@ -35,6 +37,7 @@
  * [사용 예]
  *   sudo insmod rotary.ko              # 적재 → /dev/rotary0, rotary1 자동 생성
  *   sudo insmod rotary.ko invert=1     # 방향이 반대로 나올 때
+ *   sudo insmod rotary.ko debounce_ms=30   # 한 번 눌렀는데 2번으로 셀 때
  *   sudo rmmod rotary                  # 제거
  * ============================================================================
  */
@@ -76,6 +79,7 @@
 /* 엔코더 핀 번호 (BCM 번호). 배열 인덱스 0 = 1P, 1 = 2P */
 static const int clk_pin[NUM_ROTARY] = { 19, 16 };   /* CLK = A 신호 */
 static const int dt_pin[NUM_ROTARY]  = { 26, 12 };   /* DT  = B 신호 */
+static const int sw_pin[NUM_ROTARY]  = { 21, 20 };   /* SW  = 노브 누름 (풀업이라 평소 1, 누르면 0) */
 
 
 /* ============================================================================
@@ -104,6 +108,15 @@ static int poll_us = 1000;
 module_param(poll_us, int, 0444);
 MODULE_PARM_DESC(poll_us, "폴링 주기 마이크로초 (기본 1000 = 1ms)");
 
+/* 채터링 제거 시간. 스위치는 누르는 순간 접점이 수 ms 동안 붙었다 떨어졌다 한다.
+ * 값이 이 시간 동안 계속 같아야 "진짜로 바뀌었다"고 인정한다. (중복 입력 방지) */
+static int debounce_ms = 20;
+module_param(debounce_ms, int, 0444);
+MODULE_PARM_DESC(debounce_ms, "노브 누름 채터링 제거 시간 ms (기본 20)");
+
+/* debounce_ms 를 타이머 몇 번 분량인지로 바꾼 값 (적재할 때 계산) */
+static int sw_ticks;
+
 
 /* ============================================================================
  *  3. 엔코더 상태 저장
@@ -114,6 +127,11 @@ struct rotary {
 	              * +4 가 되면 시계 방향 한 칸, -4 가 되면 반시계 방향 한 칸 */
 	int delta;   /* 마지막 read() 이후 돌아간 칸 수 (+ 시계, - 반시계)
 	              * read() 가 가져가면 0 으로 비운다 */
+
+	/* 노브 누름(SW) */
+	u8  sw_state;  /* 채터링을 거른 "확정된" 스위치 상태. 1 = 뗌, 0 = 누름 */
+	int sw_cnt;    /* 지금 값이 sw_state 와 다른 상태로 몇 번 연속 읽혔는지 */
+	int presses;   /* 마지막 read() 이후 누른 횟수. read() 가 가져가면 0 */
 };
 
 static struct rotary enc[NUM_ROTARY];   /* enc[0] = 1P, enc[1] = 2P */
@@ -216,8 +234,24 @@ static enum hrtimer_restart poll_fn(struct hrtimer *t)
 	for (i = 0; i < NUM_ROTARY; i++) {
 		struct rotary *e = &enc[i];
 		u8 cur = read_ab(lev, i);       /* 현재 상태 */
+		u8 sw  = (lev >> sw_pin[i]) & 1; /* 노브 누름: 1 = 뗌, 0 = 누름 */
 		s8 step;
 
+		/* --- 노브 누름: 채터링을 거르고 "누르는 순간"만 센다 ---
+		 * 값이 sw_ticks 번(약 20ms) 연속 바뀐 채로 읽혀야 상태를 바꾼다.
+		 * 1 → 0 으로 확정되는 순간 = 누름 1번. 누르고 있는 동안은 더 안 센다. */
+		if (sw != e->sw_state) {
+			if (++e->sw_cnt >= sw_ticks) {
+				e->sw_state = sw;
+				e->sw_cnt = 0;
+				if (sw == 0)
+					e->presses++;
+			}
+		} else {
+			e->sw_cnt = 0;              /* 중간에 원래 값으로 돌아오면 튄 것 → 무시 */
+		}
+
+		/* --- 회전 --- */
 		if (cur == e->prev)             /* 안 바뀌었으면 할 일 없음 */
 			continue;
 
@@ -280,6 +314,8 @@ static ssize_t rotary_read(struct file *file, char __user *buf,
 	spin_lock_irqsave(&enc_lock, flags);
 	data.delta = enc[minor].delta;      /* 모인 값을 꺼내고 */
 	enc[minor].delta = 0;               /* 비운다 (다음 read 는 그 이후 값만) */
+	data.pressed = enc[minor].presses;  /* 누른 횟수도 같은 방식 */
+	enc[minor].presses = 0;
 	spin_unlock_irqrestore(&enc_lock, flags);
 
 	/* 커널 메모리 → 사용자 메모리 복사.
@@ -315,18 +351,26 @@ static int __init rotary_init(void)
 		steps_per_detent = 1;
 	if (poll_us < 100)
 		poll_us = 100;                  /* 너무 짧으면 CPU 를 많이 씀 */
+	if (debounce_ms < 0)
+		debounce_ms = 0;
+	sw_ticks = debounce_ms * 1000 / poll_us;   /* 20ms / 1ms = 20번 */
+	if (sw_ticks < 1)
+		sw_ticks = 1;
 
 	/* ① GPIO 레지스터 물리 주소를 커널이 쓸 수 있는 가상 주소로 연결 */
 	gpio = ioremap(GPIO_BASE, GPIO_SIZE);
 	if (!gpio)
 		return -ENOMEM;
 
-	/* ② 엔코더 핀 4개를 입력 + 풀업으로 설정 */
+	/* ② 엔코더 핀 6개(CLK·DT·SW × 2)를 입력 + 풀업으로 설정
+	 *    SW 는 모듈에 풀업 저항이 없는 경우가 많아서 내부 풀업이 꼭 필요하다 */
 	for (i = 0; i < NUM_ROTARY; i++) {
 		gpio_set_input(clk_pin[i]);
 		gpio_set_input(dt_pin[i]);
+		gpio_set_input(sw_pin[i]);
 		gpio_set_pullup(clk_pin[i]);
 		gpio_set_pullup(dt_pin[i]);
+		gpio_set_pullup(sw_pin[i]);
 	}
 
 	/* 시작 상태를 읽어 둔다 (첫 비교가 엉뚱하게 나오지 않도록) */
@@ -335,6 +379,9 @@ static int __init rotary_init(void)
 		enc[i].prev  = read_ab(lev, i);
 		enc[i].sub   = 0;
 		enc[i].delta = 0;
+		enc[i].sw_state = (lev >> sw_pin[i]) & 1;   /* 지금 눌린 상태로 시작해도 누름으로 안 셈 */
+		enc[i].sw_cnt   = 0;
+		enc[i].presses  = 0;
 	}
 
 	/* ③ 메이저 241, 마이너 0~1 (2개) 사용을 커널에 신청 */
@@ -375,8 +422,8 @@ static int __init rotary_init(void)
 	hrtimer_start(&poll_timer, poll_period, HRTIMER_MODE_REL);
 
 	/* dmesg 로 확인할 수 있는 적재 메시지 */
-	pr_info("rotary: loaded (major %d, minor 0-1, poll %dus, %d steps/detent%s)\n",
-		ROTARY_MAJOR, poll_us, steps_per_detent, invert ? ", inverted" : "");
+	pr_info("rotary: loaded (major %d, minor 0-1, poll %dus, %d steps/detent, debounce %dms%s)\n",
+		ROTARY_MAJOR, poll_us, steps_per_detent, debounce_ms, invert ? ", inverted" : "");
 	return 0;
 
 	/* ---- 실패 시 되돌리기 (위에서 한 순서의 반대로) ---- */
@@ -415,4 +462,4 @@ module_exit(rotary_exit);    /* rmmod 할 때 rotary_exit 실행 */
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Kim Junsik");
-MODULE_DESCRIPTION("Pong Arena rotary encoder driver (BCM2711 register polling)");
+MODULE_DESCRIPTION("Pong Arena rotary encoder + push switch driver (BCM2711 register polling)");
