@@ -54,9 +54,13 @@ typedef uint16_t __u16;
 /* ---------- 로터리: read() 로 회전량 받기 ---------- */
 struct rotary_data {
 	__s32 delta;           /* 마지막 read 이후 회전량 (+ 시계, - 반시계) */
+	__s32 pressed;         /* 마지막 read 이후 노브를 누른 횟수 (0 = 안 누름) */
 };
 
-/* ---------- 버튼: read() 로 1바이트 (0 = 뗌, 1 = 누름) ---------- */
+/* ---------- 버튼: 따로 달지 않음 ----------
+ * 버튼 자리가 없어서 로터리 누름(SW)으로 대신한다.
+ * 누름은 /dev/rotary0, rotary1 의 struct rotary_data.pressed 로 받는다.
+ * BUTTON_MAJOR, DEV_BUTTON0/1 은 쓰지 않는다. */
 
 /* ---------- LED: write() 로 2바이트 = 10비트 ---------- */
 /* bit0~4 = 왼쪽 5개, bit5~9 = 오른쪽 5개 */
@@ -69,7 +73,10 @@ struct rotary_data {
 /* ---------- LCD: ioctl + write() ---------- */
 #define LCD_MAGIC      'L'
 #define LCD_CLEAR      _IO(LCD_MAGIC, 0)
-#define LCD_SET_CURSOR _IOW(LCD_MAGIC, 1, int)   /* (줄 << 8) | 칸 */
-/* 글자는 write() 로 보낸다 */
+/*
+ * 글자는 write() 로 32바이트를 보낸다 (교수님 실습 lcd.c 방식)
+ *   buf[0~15] = 1행, buf[16~31] = 2행. 32바이트보다 적게 보내면 나머지는 공백
+ *   예) write(fd, "SCORE:  12      LEVEL: 3        ", 32);
+ */
 
 #endif /* PONG_DEV_H */
