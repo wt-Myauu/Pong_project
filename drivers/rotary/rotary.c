@@ -15,7 +15,8 @@
  *   /dev/rotary0 : 1P 엔코더  (CLK = GPIO19, DT = GPIO26, SW = GPIO21)
  *   /dev/rotary1 : 2P 엔코더  (CLK = GPIO16, DT = GPIO12, SW = GPIO20)
  *
- *   메이저 번호 = "어떤 드라이버인지"           → 241 (pong_dev.h 의 ROTARY_MAJOR)
+ *   메이저 번호 = "어떤 드라이버인지"           → 적재할 때 커널이 빈 번호를 자동 배정
+ *                                               (alloc_chrdev_region, 번호는 dmesg 로 확인)
  *   마이너 번호 = "그 드라이버의 몇 번째 장치인지" → 0 = 1P, 1 = 2P
  *   같은 종류의 엔코더 2개를 드라이버 하나로 처리하고, 마이너 번호로만 구분한다.
  *
@@ -43,7 +44,7 @@
  */
 #include <linux/module.h>    /* module_init, MODULE_LICENSE 등 모듈 기본 */
 #include <linux/kernel.h>    /* pr_info (커널 로그 출력) */
-#include <linux/fs.h>        /* file_operations, register_chrdev_region */
+#include <linux/fs.h>        /* file_operations, alloc_chrdev_region */
 #include <linux/cdev.h>      /* cdev (문자 장치) */
 #include <linux/device.h>    /* class_create, device_create (/dev 자동 생성) */
 #include <linux/io.h>        /* ioremap, ioread32, iowrite32 (레지스터 접근) */
@@ -53,7 +54,7 @@
 #include <linux/uaccess.h>   /* copy_to_user (커널 → 사용자 메모리 복사) */
 #include <linux/version.h>   /* 커널 버전에 따라 함수 이름이 다른 부분 처리 */
 
-#include "pong_dev.h"        /* 팀 공용 약속: ROTARY_MAJOR, struct rotary_data */
+#include "pong_dev.h"        /* 팀 공용 약속: struct rotary_data */
 
 #define DEVICE_NAME "rotary"
 #define NUM_ROTARY  2        /* 엔코더 개수 (1P, 2P) */
@@ -143,6 +144,7 @@ static struct rotary enc[NUM_ROTARY];   /* enc[0] = 1P, enc[1] = 2P */
 static DEFINE_SPINLOCK(enc_lock);
 
 static void __iomem *gpio;          /* ioremap 으로 받은 GPIO 레지스터 가상 주소 */
+static dev_t rotary_devt;           /* 커널이 배정해 준 장치 번호 (메이저 + 첫 마이너 0) */
 static struct cdev rotary_cdev;     /* 커널에 등록할 문자 장치 */
 static struct class *rotary_class;  /* /dev 파일 자동 생성용 */
 static struct hrtimer poll_timer;   /* 1ms 마다 poll_fn() 을 부르는 타이머 */
@@ -342,7 +344,6 @@ static const struct file_operations rotary_fops = {
  */
 static int __init rotary_init(void)
 {
-	dev_t dev = MKDEV(ROTARY_MAJOR, 0);    /* 메이저 241, 마이너 0 부터 */
 	u32 lev;
 	int i, ret;
 
@@ -384,14 +385,15 @@ static int __init rotary_init(void)
 		enc[i].presses  = 0;
 	}
 
-	/* ③ 메이저 241, 마이너 0~1 (2개) 사용을 커널에 신청 */
-	ret = register_chrdev_region(dev, NUM_ROTARY, DEVICE_NAME);
+	/* ③ 마이너 0~1 (2개) 를 신청하고, 메이저 번호는 커널이 빈 번호로 골라 준다
+	 *    → 다른 드라이버와 번호가 겹칠 일이 없다. 배정된 번호는 rotary_devt 에 담긴다 */
+	ret = alloc_chrdev_region(&rotary_devt, 0, NUM_ROTARY, DEVICE_NAME);
 	if (ret)
-		goto err_unmap;                 /* 이미 다른 드라이버가 241 을 쓰는 경우 등 */
+		goto err_unmap;
 
 	/* ④ 문자 장치 등록: 이 번호로 open/read 하면 rotary_fops 의 함수가 불린다 */
 	cdev_init(&rotary_cdev, &rotary_fops);
-	ret = cdev_add(&rotary_cdev, dev, NUM_ROTARY);
+	ret = cdev_add(&rotary_cdev, rotary_devt, NUM_ROTARY);
 	if (ret)
 		goto err_region;
 
@@ -407,7 +409,7 @@ static int __init rotary_init(void)
 		goto err_cdev;
 	}
 	for (i = 0; i < NUM_ROTARY; i++)
-		device_create(rotary_class, NULL, MKDEV(ROTARY_MAJOR, i),
+		device_create(rotary_class, NULL, MKDEV(MAJOR(rotary_devt), i),
 			      NULL, DEVICE_NAME "%d", i);   /* rotary0, rotary1 */
 
 	/* ⑥ 1ms 타이머 시작
@@ -423,14 +425,14 @@ static int __init rotary_init(void)
 
 	/* dmesg 로 확인할 수 있는 적재 메시지 */
 	pr_info("rotary: loaded (major %d, minor 0-1, poll %dus, %d steps/detent, debounce %dms%s)\n",
-		ROTARY_MAJOR, poll_us, steps_per_detent, debounce_ms, invert ? ", inverted" : "");
+		MAJOR(rotary_devt), poll_us, steps_per_detent, debounce_ms, invert ? ", inverted" : "");
 	return 0;
 
 	/* ---- 실패 시 되돌리기 (위에서 한 순서의 반대로) ---- */
 err_cdev:
 	cdev_del(&rotary_cdev);
 err_region:
-	unregister_chrdev_region(dev, NUM_ROTARY);
+	unregister_chrdev_region(rotary_devt, NUM_ROTARY);
 err_unmap:
 	iounmap(gpio);
 	return ret;
@@ -449,10 +451,10 @@ static void __exit rotary_exit(void)
 
 	hrtimer_cancel(&poll_timer);                       /* ⑥ 타이머 정지 */
 	for (i = 0; i < NUM_ROTARY; i++)                   /* ⑤ /dev 파일 삭제 */
-		device_destroy(rotary_class, MKDEV(ROTARY_MAJOR, i));
+		device_destroy(rotary_class, MKDEV(MAJOR(rotary_devt), i));
 	class_destroy(rotary_class);
 	cdev_del(&rotary_cdev);                            /* ④ 문자 장치 해제 */
-	unregister_chrdev_region(MKDEV(ROTARY_MAJOR, 0), NUM_ROTARY);  /* ③ 번호 반납 */
+	unregister_chrdev_region(rotary_devt, NUM_ROTARY); /* ③ 번호 반납 */
 	iounmap(gpio);                                     /* ① 레지스터 매핑 해제 */
 	pr_info("rotary: unloaded\n");
 }
