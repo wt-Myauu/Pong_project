@@ -164,27 +164,32 @@ static void __all_off(void)
 
 /*
  * 열 스캔 타이머 콜백: COL_PERIOD_US 마다 커널이 자동으로 부르는 함수.
- * 부를 때마다 열 하나만 켜고, 다음 번에는 그다음 열을 켬 
+ * 부를 때마다 열 하나만 켜고, 다음 번에는 그다음 열을 켬
  */
 
 static enum hrtimer_restart matrix_timer_cb(struct hrtimer *timer)
 {
     uint8_t chip[NUM_CHIPS];
-    uint8_t mask = 0x80 >> (cur_col % 8); //이번 열이 각 행 바이트에서 차지하는 비트 (MSB = 왼쪽)
-    int r;
+    int byte_idx = cur_col / 8;        //한 행 3바이트 중 이번 열이 들어 있는 바이트 (0, 1, 2)
+    int bit_idx = 7 - (cur_col % 8);   //그 바이트 안에서 이번 열의 비트 번호 (왼쪽 열 = bit7)
+    int row;
 
     memset(chip, 0, sizeof(chip));
 
-    /* 행 칩: 이번 열의 16칸을 행 순서대로 넣음 (행 r → U1/U2 의 Q(r%8)), 잠금 안에서 읽고 바로 풂 */
+    /* 행 칩: 이번 열에서 켜진 칸의 행 출력만 HIGH (잠금 안에서 읽고 바로 풂) */
     spin_lock(&fb_lock);
-    for(r=0; r<MATRIX_ROWS; r++){
-        if(fb[r * MATRIX_ROW_BYTES + cur_col / 8] & mask)
-            chip[r / 8] |= (0x1 << (r % 8));
+    for(row=0; row<MATRIX_ROWS; row++){
+        uint8_t byte = fb[row * MATRIX_ROW_BYTES + byte_idx];  //행 row 에서 이번 열이 들어 있는 바이트
+        int on = (byte >> bit_idx) & 0x1;                      //이번 열 칸이 켜져 있으면 1
+
+        if(on)
+            chip[row / 8] |= (0x1 << (row % 8));  //행 0~7 → U1, 행 8~15 → U2 의 Q(row % 8)
     }
     spin_unlock(&fb_lock);
 
-    /* 열 칩: 이번 열에 해당하는 출력 하나만 HIGH (예: 열 1 → U5 의 Q1 → ULN C, 열 17 → U3 의 Q1 → ULN A) */
-    chip[NUM_CHIPS - 1 - cur_col / 8] = (0x1 << (cur_col % 8));
+    /* 열 칩: 이번 열 출력 하나만 HIGH. 체인 끝(U5)이 열 0~7 이라 거꾸로 셈
+     *   byte_idx 0 → chip[4](U5, ULN C), 1 → chip[3](U4, ULN B), 2 → chip[2](U3, ULN A) */
+    chip[NUM_CHIPS - 1 - byte_idx] = (0x1 << (cur_col % 8));
 
     __send_chain(chip);
 
