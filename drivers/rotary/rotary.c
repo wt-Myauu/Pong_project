@@ -145,12 +145,12 @@ static struct rotary enc[NUM_ROTARY]; // enc[0] = 1P, enc[1] = 2P 의 상태
 
 /* 타이머와 read 가 enc[] 를 동시에 건드리지 않게 막는다 */
 static DEFINE_SPINLOCK(enc_lock); // 둘이 같은 변수를 동시에 읽고 쓰지 않도록 막음.
-// spin_lock_irqsave(&enc_lock, flags);        // 🔒 잠금
+// spin_lock_irqsave(&enc_lock, flags);        // 잠금
 // data.delta = enc[minor].delta;              // 읽고
 // enc[minor].delta = 0;                       // 비우기
 // data.pressed = enc[minor].presses;
 // enc[minor].presses = 0;
-// spin_unlock_irqrestore(&enc_lock, flags);   // 🔓 해제
+// spin_unlock_irqrestore(&enc_lock, flags);   //  해제
 
 
 static void __iomem *gpio;  // GPIO 영역 전체를 ioremap 한 시작 주소 (여기 + 오프셋으로 레지스터 접근)
@@ -210,7 +210,7 @@ static enum hrtimer_restart poll_fn(struct hrtimer *t)
 	unsigned long flags; // spin_lock_irqsave 가 인터럽트 상태를 저장해 둘 곳
 	int i;
 
-	spin_lock_irqsave(&enc_lock, flags); // 🔒 read 가 enc[] 를 동시에 건드리지 못하게 잠금
+	spin_lock_irqsave(&enc_lock, flags); //  read 가 enc[] 를 동시에 건드리지 못하게 잠금
 	for (i = 0; i < NUM_ROTARY; i++) {   // 1P, 2P 엔코더를 차례로 처리
 		struct rotary *e = &enc[i];       // 이번 엔코더의 상태 (줄여 쓰려고 포인터로 받음)
 		u8 cur = read_ab(lev, i);         // 지금 (CLK, DT) 상태 0~3
@@ -249,7 +249,7 @@ static enum hrtimer_restart poll_fn(struct hrtimer *t)
 			e->sub += steps_per_detent;           // 쓴 만큼 되돌리기 (위와 같은 이유)
 		}
 	}
-	spin_unlock_irqrestore(&enc_lock, flags); // 🔓 잠금 해제 + 인터럽트 상태 복원
+	spin_unlock_irqrestore(&enc_lock, flags); // 잠금 해제 + 인터럽트 상태 복원
 
 	hrtimer_forward_now(t, poll_period); // 다음 실행 시각 = 지금 + poll_period (지금 기준이라 늦게 돌아도 밀린 실행이 몰리지 않음)
 	return HRTIMER_RESTART;              // 타이머를 계속 반복 (NORESTART 면 한 번으로 끝)
@@ -279,12 +279,12 @@ static ssize_t rotary_read(struct file *file, char __user *buf,
 	if (len < sizeof(data))  // 응용의 버퍼가 구조체보다 작으면 (다 담을 수 없어 응용 메모리를 넘어 씀)
 		return -EINVAL;      // "잘못된 인자" 에러
 
-	spin_lock_irqsave(&enc_lock, flags);  // 🔒 타이머가 동시에 쌓지 못하게 잠금
+	spin_lock_irqsave(&enc_lock, flags);  // 타이머가 동시에 쌓지 못하게 잠금
 	data.delta = enc[minor].delta;        // 돌린 칸 수 읽고
 	enc[minor].delta = 0;                 // 비우기 (다음 read 에는 그 뒤에 돌린 양만 주려고)
 	data.pressed = enc[minor].presses;    // 누른 횟수 읽고
 	enc[minor].presses = 0;               // 비우기 (같은 누름을 두 번 세지 않게)
-	spin_unlock_irqrestore(&enc_lock, flags); // 🔓 해제 (copy_to_user 는 잠들 수 있어서 락 밖에서)
+	spin_unlock_irqrestore(&enc_lock, flags); // 해제 (copy_to_user 는 잠들 수 있어서 락 밖에서)
 
 	if (copy_to_user(buf, &data, sizeof(data))) // 커널 data → 응용 buf 로 복사
 		return -EFAULT;                         // 응용 주소가 잘못됐으면 에러
