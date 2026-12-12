@@ -1,11 +1,10 @@
 /*
  * matrix.c — 8x8 도트 매트릭스 6개(3x2 배치, 24x16칸) 드라이버 (담당: 김유현)
- * 요구사항 F-04, N-05
+
  *
  * 하는 일
  *   - 응용 프로그램이 /dev/matrix 에 write() 한 48바이트 비트맵을 프레임 버퍼에 저장함
  *   - 커널 고해상도 타이머(hrtimer)가 0.5ms 마다 한 열씩 켜는 "열 스캔"을 함
- *     (한 번에 한 열만 켜지만 빠르게 돌려서 사람 눈에는 전체가 켜진 것처럼 보임)
  *   - 비트 순서는 include/pong_dev.h 의 약속을 따름
  *
  * 회로 (788BS 6개 + 74HC595 5개 데이지 체인 + ULN2803 3개)
@@ -27,9 +26,6 @@
  *     (예: U1 의 Q0 → R1 → 1행(9번 핀), U5 의 Q0 → ULN C OUT1 → M3·M6 의 1열(13번 핀))
  *   - 보드 C 의 M1~M3 은 행 핀끼리 묶어 U1, 보드 D 의 M4~M6 은 행 핀끼리 묶어 U2 에 연결하고,
  *     ULN A 는 M1·M4, ULN B 는 M2·M5, ULN C 는 M3·M6 의 열 핀에 연결함
- *   - 매트릭스는 글자 면이 오른쪽(보드 D 쪽)이 되게 꽂혀 있음. 글자 면이 아래로 보이게
- *     보면 보드 C 가 위쪽(행 0~7), M3·M6 이 왼쪽(열 0~7), M1·M4 가 오른쪽(열 16~23)이 됨
- *     → 열 칩은 U5 가 열 0~7, U4 가 열 8~15, U3 이 열 16~23 을 맡음
  *
  *   Covers GPIO pin 23(DS), 24(SH), 25(ST)
  */
@@ -58,18 +54,13 @@
 #define DEVICE_NAME "matrix"
 #define GPIO_BASE_ADDR 0xFE200000
 
-/* 매트릭스 1개로 먼저 테스트할 때는 single/matrix_single.c 를 씀 */
 
 #define SCAN_COLS MATRIX_COLS          //스캔할 열 수 = 24
 #define ROW_CHIPS (MATRIX_ROWS / 8)    //행을 맡는 595 개수 = 2 (체인 앞쪽 U1, U2)
 #define COL_CHIPS (MATRIX_COLS / 8)    //열을 맡는 595 개수 = 3 (행 칩 뒤쪽 U3~U5, 체인 끝 U5 가 열 0~7)
 #define NUM_CHIPS (ROW_CHIPS + COL_CHIPS)
 
-/*
- * 한 열을 켜 두는 시간(마이크로초).
- * 24열 x 0.5ms = 12ms 마다 화면 전체를 한 번 그림 → 초당 약 83번 갱신.
- * 값을 키우면 깜빡임이 보이고, 너무 줄이면 CPU 를 많이 씀.
- */
+//한 열을 켜 두는 시간(마이크로초).
 #define COL_PERIOD_US 500
 
 static int major;
@@ -104,7 +95,6 @@ static struct file_operations matrix_fops = {
     .unlocked_ioctl = matrix_ioctl,
 };
 
-/* ioctl 매직 넘버와 명령(MATRIX_MAGIC, MATRIX_CLEAR)은 응용과 같이 쓰도록 pong_dev.h 에 두었음 */
 
 static int matrix_open(struct inode *inode, struct file *file)
 {
@@ -148,8 +138,7 @@ static inline void __shift_byte(uint8_t qbits)
  * 체인 전체(칩 NUM_CHIPS 개)에 값을 보내고 한 번에 출력하는 코드.
  * chip[0] 은 DS 에 가장 가까운 칩(U1), chip[NUM_CHIPS-1] 은 가장 먼 칩임.
  * 먼저 보낸 값이 가장 멀리 가므로 가장 먼 칩의 값부터 보냄.
- * ST 펄스는 실습 코드처럼 매 비트마다 주지 않고 전부 보낸 뒤 한 번만 줌
- * (그래야 밀어 넣는 도중의 모습이 화면에 비치지 않음).
+ * ST 펄스는 전부 보낸 뒤 한 번만 줌 (그래야 밀어 넣는 도중의 모습이 화면에 비치지 않음).
  */
 static void __send_chain(const uint8_t *chip)
 {
@@ -159,7 +148,7 @@ static void __send_chain(const uint8_t *chip)
         __shift_byte(chip[i]);
     }
 
-    *gpset0 = (0x1 << 25);   //ST(25) 펄스: 595 출력에 한꺼번에 반영(래치)
+    *gpset0 = (0x1 << 25);   //ST(25) 펄스
     udelay(1);
     *gpclr0 = (0x1 << 25);
 }
@@ -175,26 +164,32 @@ static void __all_off(void)
 
 /*
  * 열 스캔 타이머 콜백: COL_PERIOD_US 마다 커널이 자동으로 부르는 함수.
- * 부를 때마다 열 하나만 켜고, 다음 번에는 그다음 열을 켬 (0 → 1 → ... → 23 → 0 ...).
+ * 부를 때마다 열 하나만 켜고, 다음 번에는 그다음 열을 켬
  */
+
 static enum hrtimer_restart matrix_timer_cb(struct hrtimer *timer)
 {
     uint8_t chip[NUM_CHIPS];
-    uint8_t mask = 0x80 >> (cur_col % 8); //이번 열이 각 행 바이트에서 차지하는 비트 (MSB = 왼쪽)
-    int r;
+    int byte_idx = cur_col / 8;        //한 행 3바이트 중 이번 열이 들어 있는 바이트 (0, 1, 2)
+    int bit_idx = 7 - (cur_col % 8);   //그 바이트 안에서 이번 열의 비트 번호 (왼쪽 열 = bit7)
+    int row;
 
     memset(chip, 0, sizeof(chip));
 
-    /* 행 칩: 이번 열의 16칸을 행 순서대로 넣음 (행 r → U1/U2 의 Q(r%8)), 잠금 안에서 읽고 바로 풂 */
+    /* 행 칩: 이번 열에서 켜진 칸의 행 출력만 HIGH (잠금 안에서 읽고 바로 풂) */
     spin_lock(&fb_lock);
-    for(r=0; r<MATRIX_ROWS; r++){
-        if(fb[r * MATRIX_ROW_BYTES + cur_col / 8] & mask)
-            chip[r / 8] |= (0x1 << (r % 8));
+    for(row=0; row<MATRIX_ROWS; row++){
+        uint8_t byte = fb[row * MATRIX_ROW_BYTES + byte_idx];  //행 row 에서 이번 열이 들어 있는 바이트
+        int on = (byte >> bit_idx) & 0x1;                      //이번 열 칸이 켜져 있으면 1
+
+        if(on)
+            chip[row / 8] |= (0x1 << (row % 8));  //행 0~7 → U1, 행 8~15 → U2 의 Q(row % 8)
     }
     spin_unlock(&fb_lock);
 
-    /* 열 칩: 이번 열에 해당하는 출력 하나만 HIGH (예: 열 1 → U5 의 Q1 → ULN C, 열 17 → U3 의 Q1 → ULN A) */
-    chip[NUM_CHIPS - 1 - cur_col / 8] = (0x1 << (cur_col % 8));
+    /* 열 칩: 이번 열 출력 하나만 HIGH. 체인 끝(U5)이 열 0~7 이라 거꾸로 셈
+     *   byte_idx 0 → chip[4](U5, ULN C), 1 → chip[3](U4, ULN B), 2 → chip[2](U3, ULN A) */
+    chip[NUM_CHIPS - 1 - byte_idx] = (0x1 << (cur_col % 8));
 
     __send_chain(chip);
 
@@ -206,8 +201,8 @@ static enum hrtimer_restart matrix_timer_cb(struct hrtimer *timer)
 }
 
 /*
- * 응용 프로그램이 보낸 비트맵(최대 48바이트)을 프레임 버퍼에 넣는 코드.
- * 48바이트보다 적게 오면 나머지는 0(꺼짐)으로 채움. 실제 화면 출력은 타이머가 함.
+ * 응용 프로그램이 보낸 비트맵(최대 48바이트)을 프레임 버퍼에 넣는 코드
+ * 48바이트보다 적게 오면 나머지는 0(꺼짐)으로 채움. 실제 화면 출력은 타이머가 함
  */
 static ssize_t matrix_write(struct file *filp, const char __user *buff, size_t len, loff_t *off)
 {
@@ -255,13 +250,6 @@ static int __init matrix_init(void)
     struct device *dev;
     int ret;
 
-    /*
-     * 메이저 번호를 커널에게 자동으로 배정받는 코드 (0 을 넘기면 비어 있는 번호를 골라 돌려줌).
-     * 처음에는 pong_dev.h 의 240 으로 고정했는데, 커널이 다른 드라이버에 자동 배정할 때도
-     * 234~254 를 써서 이미 누가 240 을 쓰고 있으면 insmod 가 "Device or resource busy" 로 실패했음.
-     * /dev/matrix 파일은 device_create 가 배정된 번호로 만들어 주고, 응용은 이름으로 열기 때문에
-     * 번호가 바뀌어도 상관없음.
-     */
     major = register_chrdev(0, DEVICE_NAME, &matrix_fops);
     if(major < 0 ){
         pr_info("Registering matrix device failed with %d.\n", major);
@@ -289,12 +277,12 @@ static int __init matrix_init(void)
     /* FSEL 25: 출력(001) — GPIO25 → GPFSEL2, shift = 5*3 = 15 */
     *gpfsel2 = (*gpfsel2 & ~(0x7 << 15)) | (0x1 << 15);
 
-    /* 초기 상태: 세 핀 모두 LOW, 595 출력도 전부 꺼서 켜질 때 쓰레기 값이 안 보이게 함 */
+    // 초기 상태: 세 핀 모두 LOW, 595 출력도 전부 꺼서 켜질 때 쓰레기 값이 안 보이게 함 
     *gpclr0 = (0x1 << 23) | (0x1 << 24) | (0x1 << 25);
     memset(fb, 0, sizeof(fb));
     __all_off();
 
-    /* 열 스캔 타이머를 만들고 시작하는 코드 (커널 6.18 기준) */
+    // 열 스캔 타이머를 만들고 시작하는 코드
     cur_col = 0;
     hrtimer_setup(&scan_timer, matrix_timer_cb, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
     hrtimer_start(&scan_timer, ns_to_ktime((u64)COL_PERIOD_US * 1000), HRTIMER_MODE_REL);

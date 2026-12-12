@@ -66,12 +66,15 @@ static inline void __write_1bit(uint8_t b, int gpio_pin)
     *gpclr0 = (0x1 & !b) << gpio_pin;
 }
 
+/*
+ * 4비트 한 번 보내기
+ *   LCD 는 E 가 HIGH → LOW 로 떨어지는 순간 D4~D7 을 읽는다.
+ *   그래서 ① 데이터(와 RS)를 먼저 올려 두고 ② E 를 올렸다가 ③ 내린다.
+ *   데이터시트 최소값은 수백 ns 지만, 호환 칩(ST7066 등)이나 3.3V 신호에서는
+ *   더 느릴 수 있어서 넉넉하게 us 단위로 기다린다.
+ */
 static void __write_low_4bits(uint8_t data)
 {
-    //E(5): Enable set
-    __write_1bit(1,5);
-    udelay(1);
-
     //D4
     __write_1bit(0x1 & data, 2);
     //D5
@@ -80,14 +83,17 @@ static void __write_low_4bits(uint8_t data)
     __write_1bit(0x1 & (data >> 2), 6);
     //D7
     __write_1bit(0x1 & (data >> 3), 13);
+    udelay(2);                  //데이터·RS 가 자리 잡을 시간 (setup)
 
-    udelay(1);
+    //E(5): Enable set
+    __write_1bit(1,5);
+    udelay(5);                  //E 펄스 폭
 
-    //E(5): Enable clear
+    //E(5): Enable clear → 이 순간 LCD 가 데이터를 읽음
     __write_1bit(0,5);
-    udelay(1);
+    udelay(2);                  //E 가 내려간 뒤 데이터 유지 (hold)
 
-    udelay(100);
+    udelay(100);                //명령 처리 시간 (대부분 37us)
 }
 
 static void send_cmd(uint8_t cmd)
@@ -152,7 +158,7 @@ static long lcd_ioctl(struct file* filp, unsigned int cmd, unsigned long data)
         case LCD_CLEAR:
         //Clear display
         send_cmd(0x01);
-        msleep(1);
+        msleep(2);              //clear 는 1.52ms 걸려서 여유 있게 2ms
         break;
         default:
         return -EINVAL;
@@ -160,42 +166,39 @@ static long lcd_ioctl(struct file* filp, unsigned int cmd, unsigned long data)
 
     return 0;
 }
+/* 명령의 상위 4비트만 한 번 보냄 (초기화 때 LCD 가 아직 8비트 모드일 수 있어서 반쪽씩 보내야 함) */
+static void send_nibble_cmd(uint8_t nibble)
+{
+    //RS(11): Resister select 0(instruction)
+    __write_1bit(0, 11);
+    __write_low_4bits(nibble);
+}
+
+/*
+ * HD44780 데이터시트의 4비트 초기화 순서 (Initializing by Instruction)
+ *   LCD 가 8비트 모드든, 4비트 모드 중간이든 어떤 상태에서 시작해도
+ *   0x3 을 세 번 보내면 8비트 모드로 맞춰지고, 그다음 0x2 로 4비트 모드에 들어감
+ */
 static void __lcd_init(void)
 {
-    msleep(10);
+    msleep(50);                 //전원 켜진 뒤 40ms 이상 기다림
 
-    //function set -> force 8bit
-    send_cmd(0x30);
-    msleep(1);
+    send_nibble_cmd(0x3);       //function set (8bit) 1회
+    msleep(5);                  //4.1ms 이상
+    send_nibble_cmd(0x3);       //2회
+    udelay(150);                //100us 이상
+    send_nibble_cmd(0x3);       //3회 → 이제 확실히 8비트 모드
+    udelay(150);
+    send_nibble_cmd(0x2);       //4비트 모드로 전환
+    udelay(150);
 
-    //function set -> 4bit mode switch
-    //0010 bb-- -> 8bit mode 0010 -> switch -> bb-- after sending 4bits
-    //watis for lower 4bit
-    //1st send: 0000, 2nd send: 0010 -> 0x02
-
-    //8bit mode send 0000 0000, then 0010 0000 -> 4bit mode switching
-    send_cmd(0x02);
-    msleep(1);
-
-    //4bit mode
-    send_cmd(0x28);
-
-    //display control
-    send_cmd(0x0F);
-
-    // cursor shift
-    send_cmd(0x14);
-
-    //entry mode
-    send_cmd(0x06);
-
-    //clear display
-    send_cmd(0x01);
-    msleep(1);
-
-    //return home
-    send_cmd(0x02);
-    msleep(1);
+    //여기부터 4비트 모드: 명령을 상위·하위 4비트 두 번에 나눠 보냄
+    send_cmd(0x28);             //function set: 4bit, 2줄, 5x8 글꼴
+    send_cmd(0x08);             //display off
+    send_cmd(0x01);             //clear display (1.52ms 걸림)
+    msleep(2);
+    send_cmd(0x06);             //entry mode: 글자 쓰면 커서 오른쪽으로
+    send_cmd(0x0C);             //display on, 커서·깜빡임 끔
 }
 
 static int __init lcd_init(void)
