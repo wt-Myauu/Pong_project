@@ -3,7 +3,7 @@ CC      ?= gcc
 CFLAGS  += -Wall -Wextra -O2 -I../include
 LDLIBS  += -pthread
 
-SRCS = main.c game.c rank.c view.c input.c output.c
+SRCS = main.c game.c ai.c rank.c view.c input.c output.c
 OBJS = $(SRCS:.c=.o)
 HDRS = game.h rank.h shared.h ../include/pong_dev.h
 TARGET = pong

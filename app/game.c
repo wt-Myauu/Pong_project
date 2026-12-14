@@ -9,7 +9,8 @@
  *       1P 승리: 걸린 시간 표시 + 이니셜 입력 → 난이도별 랭킹(시간이 짧을수록 위)
  *       1P 패배, 2P 종료: 결과 표시 후 플레이어 선택으로
  *
- * 밖에서 부르는 함수는 logic_tick 하나뿐이고, 나머지는 모두 이 파일 안에서만 쓴다.
+ * 밖에서 부르는 함수는 logic_tick 과 step_x(ai.c 도 같은 반사 규칙을 씀)뿐이고,
+ * 나머지는 모두 이 파일 안에서만 쓴다.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -46,7 +47,7 @@ static void move_paddle(struct game *s, int p, int delta)
 }
 
 /* 공을 좌우로 한 칸. 왼쪽·오른쪽 벽에 닿으면 입사각 = 반사각으로 튕김 */
-static void step_x(int *x, int *dx)
+void step_x(int *x, int *dx)
 {
 	int nx = *x + *dx;
 
@@ -72,7 +73,8 @@ static int predict_x(const struct game *s)
 }
 
 /* CPU 쪽으로 새 공이 갈 때마다 이번에 빗나갈지, 어느 칸으로 받을지 정함
- *   1단계: 공이 올 곳에 패들 가운데를 맞춤 (직진으로 되돌려 보냄) */
+ *   1단계: 공이 올 곳에 패들 가운데를 맞춤 (직진으로 되돌려 보냄)
+ *   2단계: 사람 패들에서 가장 먼 곳으로 보내는 칸을 고름 (ai_aim) */
 static void cpu_new_ball(struct game *s)
 {
 	const struct cpu_level *lv = &CPU_LEVELS[s->level];
@@ -83,7 +85,10 @@ static void cpu_new_ball(struct game *s)
 	if (rand() % 100 < lv->miss_pct)
 		s->cpu_err = (rand() % 2) ? 2 : -2;
 
-	s->cpu_target = predict_x(s);
+	if (lv->think == 1)
+		s->cpu_target = predict_x(s);
+	else
+		s->cpu_target = ai_aim(s);
 }
 
 /* 한 프레임마다 불러서 CPU 패들을 움직임 */

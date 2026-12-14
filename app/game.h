@@ -56,8 +56,7 @@ struct game {
 	int serve_dy;    /* 멈춤이 끝나면 서브할 방향 */
 	int cpu_err;     /* 이번 공에서 CPU 가 빗나갈 칸 수 */
 	int cpu_tick;
-	int cpu_target;  /* 이번 공에서 CPU 패들 가운데가 갈 x (공이 CPU 쪽으로 출발할 때 정함) */
-	char name[4];    /* 이니셜 3글자 */
+	int cpu_target;  /* 이번 공에서 CPU 패들 가운데가 갈 x (공이 CPU 쪽으로 출발할 때 정함) */	char name[4];    /* 이니셜 3글자 */
 	int name_pos;
 	int rank;        /* 이번 기록의 순위, 0 = 순위권 밖 */
 	int need_save;   /* 랭킹이 바뀌어 파일에 써야 함 (main 이 확인하고 비움) */
@@ -67,6 +66,14 @@ struct game {
 
 /* 한 프레임 진행. delta, press 는 [0] 1P, [1] 2P 의 이번 프레임 입력 */
 void logic_tick(struct game *s, struct rank_table *rk, const int *delta, const int *press);
+
+/* 공을 좌우로 한 칸. 벽에 닿으면 튕김 (CPU 판단도 같은 규칙을 쓰려고 공개) */
+void step_x(int *x, int *dx);
+
+/* ---------- CPU 판단 (ai.c): 위로 오는 공을 받을 때 패들 가운데가 갈 x 를 돌려줌 ---------- */
+
+/* 2단계: 사람 패들에서 가장 먼 곳으로 보내는 칸으로 받음 */
+int ai_aim(const struct game *s);
 
 /* ---------- 화면 내용 (view.c): 버퍼만 채우고 장치에는 쓰지 않음 ---------- */
 
