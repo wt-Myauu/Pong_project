@@ -3,8 +3,9 @@ CC      ?= gcc
 CFLAGS  += -Wall -Wextra -O2 -I../include
 LDLIBS  += -pthread
 
-SRCS = main.c game.c rank.c input.c display.c sound.c net.c
+SRCS = main.c game.c rank.c view.c input.c output.c
 OBJS = $(SRCS:.c=.o)
+HDRS = game.h rank.h shared.h ../include/pong_dev.h
 TARGET = pong
 
 all: $(TARGET)
@@ -12,7 +13,7 @@ all: $(TARGET)
 $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-%.o: %.c state.h game.h rank.h threads.h ../include/pong_dev.h
+%.o: %.c $(HDRS)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 clean:
