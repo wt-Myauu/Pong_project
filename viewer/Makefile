@@ -13,7 +13,7 @@ CC      ?= gcc
 CFLAGS  += -Wall -Wextra -O2 -std=gnu99 -I../app -I../include -I$(RAYLIB_INC)
 
 ifeq ($(PLATFORM),DRM)
-    CFLAGS += -DVIEW_FULL_DEFAULT=1
+    CFLAGS += -DVIEW_DRM=1
     RL_LIBS = -L$(RAYLIB_LIB) -lraylib -lGLESv2 -lEGL -lgbm -ldrm -lpthread -lrt -lm -ldl -latomic
 else
     RL_LIBS = -L$(RAYLIB_LIB) -lraylib -lGL -lm -lpthread -ldl -lrt -lX11

@@ -119,7 +119,8 @@ make hello_hdmi PLATFORM=DRM # DRM 빌드
 cd viewer
 make                         # 또는 make PLATFORM=DRM
 ./pong_mock &                # 가짜 게임 (1P EASY). ./pong_mock 2p, ./pong_mock 1p 2 도 가능
-./pong_view                  # DRM 은 자동 전체 화면, 데스크톱은 ./pong_view --full
+./pong_view                  # 전체 화면으로 열림 (F11: 창 ↔ 전체 화면, ESC: 끝내기)
+./pong_view --window         # 1280x720 창으로 열기 (터미널과 같이 볼 때)
 ```
 
 노트북(리눅스·맥)에서도 raylib 만 설치하면 똑같이 `make` → `./pong_mock &` → `./pong_view` 로 개발할 수 있다.
