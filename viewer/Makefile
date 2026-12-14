@@ -22,9 +22,10 @@ endif
 APP = ../app
 VIEW_OBJS = pong_view.o render.o interp.o $(APP)/view_shm.o $(APP)/rank.o
 MOCK_OBJS = mock.o $(APP)/view_shm.o $(APP)/game.o $(APP)/rank.o
+BRIDGE_OBJS = bridge.o $(APP)/view_shm.o
 HDRS = render.h interp.h $(APP)/view_shm.h $(APP)/game.h $(APP)/rank.h ../include/pong_dev.h
 
-all: hello_hdmi pong_view pong_mock
+all: hello_hdmi pong_view pong_mock pong_bridge
 
 hello_hdmi: hello_hdmi.o
 	$(CC) $(CFLAGS) -o $@ $^ $(RL_LIBS)
@@ -32,14 +33,17 @@ hello_hdmi: hello_hdmi.o
 pong_view: $(VIEW_OBJS)
 	$(CC) $(CFLAGS) -o $@ $^ $(RL_LIBS)
 
-# 가짜 게임은 raylib 이 필요 없음
+# 가짜 게임과 전달 프로그램은 raylib 이 필요 없음
 pong_mock: $(MOCK_OBJS)
+	$(CC) $(CFLAGS) -o $@ $^ -lrt
+
+pong_bridge: $(BRIDGE_OBJS)
 	$(CC) $(CFLAGS) -o $@ $^ -lrt
 
 %.o: %.c $(HDRS)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 clean:
-	rm -f *.o $(APP)/view_shm.o hello_hdmi pong_view pong_mock
+	rm -f *.o $(APP)/view_shm.o hello_hdmi pong_view pong_mock pong_bridge
 
 .PHONY: all clean

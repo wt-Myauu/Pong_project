@@ -86,7 +86,7 @@ int main(void)
 	/* HDMI 뷰어용 공유 메모리. 실패해도 게임은 그대로 진행 */
 	view = view_shm_create();
 	if (!view)
-		fprintf(stderr, "HDMI 뷰어 공유 메모리 없음 (게임은 계속)\n");
+		perror("HDMI 뷰어 공유 메모리 없음, 게임은 계속 (pong_mock 이 켜져 있으면 끄세요)");
 
 	pthread_create(&th_input, NULL, input_thread, &sh);
 	pthread_create(&th_output, NULL, output_thread, &sh);

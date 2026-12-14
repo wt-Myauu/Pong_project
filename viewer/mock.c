@@ -52,7 +52,7 @@ int main(int argc, char **argv)
 	int frame = 0, in_state = 0, old_state = -1;
 
 	if (!shm) {
-		perror("공유 메모리 만들기 실패");
+		perror("공유 메모리 만들기 실패 (다른 게임이나 pong_bridge recv 가 켜져 있으면 끄세요)");
 		return 1;
 	}
 	srand(time(NULL));

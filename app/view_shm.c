@@ -1,27 +1,47 @@
 /*
  * view_shm.c — 공유 메모리 만들기·붙기, seqlock 쓰기·읽기
  */
+#include <errno.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include "view_shm.h"
 
+/* 테스트용: 환경 변수 PONG_VIEW_SHM=/다른이름 으로 공유 메모리 이름을 바꿀 수 있음 */
+static const char *shm_name(void)
+{
+	const char *n = getenv("PONG_VIEW_SHM");
+
+	return (n && n[0] == '/') ? n : VIEW_SHM_NAME;
+}
+
 struct view_shm *view_shm_create(void)
 {
 	struct view_shm *p;
-	int fd = shm_open(VIEW_SHM_NAME, O_CREAT | O_RDWR, 0644);
+	int fd = shm_open(shm_name(), O_CREAT | O_RDWR, 0644);
 
 	if (fd < 0)
 		return NULL;
+	/* 쓰는 프로그램은 하나만: 다른 게임(pong, pong_mock, pong_bridge recv)이
+	 * 이미 쓰고 있으면 실패 (errno = EBUSY). 잠금은 프로그램이 끝날 때 저절로 풀림 */
+	if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
+		close(fd);
+		errno = EBUSY;
+		return NULL;
+	}
 	if (ftruncate(fd, sizeof(*p)) < 0) {
 		close(fd);
 		return NULL;
 	}
 	p = mmap(NULL, sizeof(*p), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-	close(fd);   /* mmap 한 뒤에는 fd 를 닫아도 매핑은 유지됨 */
-	if (p == MAP_FAILED)
+	/* fd 는 닫지 않음: 닫으면 잠금이 풀린다 */
+	if (p == MAP_FAILED) {
+		close(fd);
 		return NULL;
+	}
 
 	memset(p, 0, sizeof(*p));
 	p->game_size = sizeof(struct game);
@@ -46,7 +66,7 @@ void view_shm_publish(struct view_shm *p, const struct game *g)
 const struct view_shm *view_shm_attach(void)
 {
 	struct view_shm *p;
-	int fd = shm_open(VIEW_SHM_NAME, O_RDONLY, 0);
+	int fd = shm_open(shm_name(), O_RDONLY, 0);
 
 	if (fd < 0)
 		return NULL;

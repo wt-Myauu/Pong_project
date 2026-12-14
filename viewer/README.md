@@ -134,6 +134,29 @@ cd viewer && ./pong_view           # 터미널 2 (SSH 로 실행해도 됨)
 
 게임을 `sudo` 로 실행하면 공유 메모리 파일이 root 소유가 되지만 읽기 권한(0644)이 있어 뷰어는 일반 사용자로 실행해도 된다.
 
+### 파이의 진짜 게임을 노트북에서 보기 (개발용)
+
+`pong_bridge` 가 파이의 게임 상태를 와이파이(UDP)로 노트북에 보내 준다. 발표 때는 쓰지 않는다.
+
+```sh
+# 노트북 (먼저)
+pkill pong_mock              # 노트북에서 가짜 게임이 돌고 있으면 끔
+hostname -I                  # 노트북 IP 확인 (예: 192.168.0.23)
+cd viewer && make
+./pong_bridge recv &
+./pong_view
+
+# 파이
+cd app && make && sudo ./pong                 # 터미널 1: 진짜 게임
+cd viewer && make pong_bridge
+./pong_bridge send 192.168.0.23               # 터미널 2: 노트북 IP
+```
+
+- 노트북 방화벽이 켜져 있으면 `sudo ufw allow 5555/udp`
+- 파이와 노트북은 같은 와이파이에 있어야 한다.
+- 공유 메모리에 쓰는 프로그램(`pong`, `pong_mock`, `pong_bridge recv`)은 한 컴퓨터에서 하나만 켤 수 있다.
+  둘째 것은 `Device or resource busy` 를 띄우고 끝난다 (게임 `pong` 은 경고만 띄우고 게임은 계속).
+
 ### 확인할 것 (완료 기준)
 
 - [ ] 모니터 60fps 근처 (`hello_hdmi` 결과)
