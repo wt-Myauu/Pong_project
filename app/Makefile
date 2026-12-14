@@ -1,11 +1,11 @@
 # 응용 프로그램 빌드 (라즈베리 파이에서 make)
 CC      ?= gcc
 CFLAGS  += -Wall -Wextra -O2 -I../include
-LDLIBS  += -pthread
+LDLIBS  += -pthread -lrt
 
-SRCS = main.c game.c rank.c view.c input.c output.c
+SRCS = main.c game.c rank.c view.c input.c output.c view_shm.c
 OBJS = $(SRCS:.c=.o)
-HDRS = game.h rank.h shared.h ../include/pong_dev.h
+HDRS = game.h rank.h shared.h view_shm.h ../include/pong_dev.h
 TARGET = pong
 
 all: $(TARGET)
