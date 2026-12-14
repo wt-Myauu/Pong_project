@@ -16,21 +16,14 @@
 #include "game.h"
 #include "rank.h"
 
-/* ---------- CPU 난이도 값: 난이도를 조정할 때는 이 표만 고친다 ---------- */
-struct cpu_level {
-	int react_y;     /* 위로 오는 공이 이 y 까지 올라오면 움직이기 시작 */
-	int move_ticks;  /* 패들이 몇 프레임마다 한 칸 움직이는지 */
-	int miss_pct;    /* 목표를 일부러 빗나가게 할 확률(%) */
-};
-
-/* 지금은 세 난이도 모두 1단계 값, 난이도별 값은 정해지면 수정
- * 공이 1P 패들에서 튕겨 나오자마자(y = 14) 반응하고 6프레임마다 한 칸 움직이면,
- * 공이 CPU 줄에 닿기 전까지 패들이 12칸 움직일 수 있어 가장 먼 끝까지 닿는다.
- * 그래서 CPU 가 놓치는 건 miss_pct 로 일부러 빗나갈 때뿐이다. */
-static const struct cpu_level CPU_LEVELS[NUM_LEVELS] = {
-	{ BOTTOM_Y - 1, 6, 25 },   /* EASY */
-	{ BOTTOM_Y - 1, 6, 25 },   /* NORMAL */
-	{ BOTTOM_Y - 1, 6, 25 },   /* HARD */
+/* ---------- CPU 난이도 값: 난이도를 조정할 때는 이 표만 고친다 ----------
+ * CPU 가 움직일 수 있는 칸 수 ≈ react_y × BALL_TICKS ÷ move_ticks
+ * 가운데에서 경기장 끝까지는 약 11칸이므로, 이보다 작으면 사람이 끝 칸으로 꺾어 쳐서 점수를 낼 수 있다. */
+const struct cpu_level CPU_LEVELS[NUM_LEVELS] = {
+	/* react_y, move_ticks, miss_pct, think */
+	{  9, 9, 20, 1 },   /* EASY:   1단계 단순 계산, 약 6칸 */
+	{ 10, 8, 10, 2 },   /* NORMAL: 2단계 노려 치기, 약 7.5칸 */
+	{ 11, 7,  5, 3 },   /* HARD:   3단계 시뮬레이션, 약 9.4칸 */
 };
 
 /* ---------- 공과 패들 ---------- */
@@ -78,13 +71,19 @@ static int predict_x(const struct game *s)
 	return x;
 }
 
-/* CPU 쪽으로 새 공이 갈 때마다 이번에 빗나갈지 정함 */
+/* CPU 쪽으로 새 공이 갈 때마다 이번에 빗나갈지, 어느 칸으로 받을지 정함
+ *   1단계: 공이 올 곳에 패들 가운데를 맞춤 (직진으로 되돌려 보냄) */
 static void cpu_new_ball(struct game *s)
 {
-	if (s->mode == MODE_1P && rand() % 100 < CPU_LEVELS[s->level].miss_pct)
+	const struct cpu_level *lv = &CPU_LEVELS[s->level];
+
+	s->cpu_err = 0;
+	if (s->mode != MODE_1P)
+		return;
+	if (rand() % 100 < lv->miss_pct)
 		s->cpu_err = (rand() % 2) ? 2 : -2;
-	else
-		s->cpu_err = 0;
+
+	s->cpu_target = predict_x(s);
 }
 
 /* 한 프레임마다 불러서 CPU 패들을 움직임 */
@@ -95,7 +94,7 @@ static void cpu_update(struct game *s)
 	int target;
 
 	if (s->dy < 0 && s->ball_y <= lv->react_y)
-		target = predict_x(s) + s->cpu_err;
+		target = s->cpu_target + s->cpu_err;
 	else
 		target = MATRIX_COLS / 2;   /* 공이 멀면 가운데로 돌아감 */
 

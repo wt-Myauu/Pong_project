@@ -20,6 +20,16 @@
 #define BOTTOM_Y         (MATRIX_ROWS - 1)   /* 1P 패들 줄 */
 #define NUM_LEVELS       3       /* EASY, NORMAL, HARD */
 
+/* ---------- CPU 난이도 (값은 game.c 의 CPU_LEVELS 표) ---------- */
+struct cpu_level {
+	int react_y;     /* 위로 오는 공이 이 y 까지 올라오면 움직이기 시작 */
+	int move_ticks;  /* 패들이 몇 프레임마다 한 칸 움직이는지 */
+	int miss_pct;    /* 목표를 일부러 빗나가게 할 확률(%) */
+	int think;       /* 판단 방식: 1 단순 계산, 2 노려 치기, 3 시뮬레이션 */
+};
+
+extern const struct cpu_level CPU_LEVELS[NUM_LEVELS];
+
 /* ---------- 게임 상태 ---------- */
 struct rank_table;
 
@@ -46,6 +56,7 @@ struct game {
 	int serve_dy;    /* 멈춤이 끝나면 서브할 방향 */
 	int cpu_err;     /* 이번 공에서 CPU 가 빗나갈 칸 수 */
 	int cpu_tick;
+	int cpu_target;  /* 이번 공에서 CPU 패들 가운데가 갈 x (공이 CPU 쪽으로 출발할 때 정함) */
 	char name[4];    /* 이니셜 3글자 */
 	int name_pos;
 	int rank;        /* 이번 기록의 순위, 0 = 순위권 밖 */
