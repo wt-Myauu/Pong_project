@@ -137,19 +137,23 @@ cd viewer && ./pong_view           # 터미널 2 (SSH 로 실행해도 됨)
 ### 파이의 진짜 게임을 노트북에서 보기 (개발용)
 
 `pong_bridge` 가 파이의 게임 상태를 와이파이(UDP)로 노트북에 보내 준다. 발표 때는 쓰지 않는다.
+파이에 raylib 을 설치하지 않아도 된다. 파이용 프로그램은 노트북에서 크로스 컴파일해 복사한다.
 
 ```sh
-# 노트북 (먼저)
+# 노트북: 빌드
+cd app && make clean && make CROSS_COMPILE=aarch64-linux-gnu-   # 파이용 게임 (공유 메모리 포함)
+cd ../viewer && make && make pi                                 # 노트북용 뷰어·브리지 + 파이용 pong_bridge_pi
+scp ../app/pong pong_bridge_pi 사용자@파이IP:~/                  # 드라이버 .ko 도 평소처럼 복사
+
+# 노트북: 받을 준비 (먼저)
 pkill pong_mock              # 노트북에서 가짜 게임이 돌고 있으면 끔
 hostname -I                  # 노트북 IP 확인 (예: 192.168.0.23)
-cd viewer && make
 ./pong_bridge recv &
-./pong_view
+./pong_view --window
 
-# 파이
-cd app && make && sudo ./pong                 # 터미널 1: 진짜 게임
-cd viewer && make pong_bridge
-./pong_bridge send 192.168.0.23               # 터미널 2: 노트북 IP
+# 파이 (SSH): 드라이버를 평소처럼 insmod 한 뒤
+sudo ./pong                              # 터미널 1: 진짜 게임
+./pong_bridge_pi send 192.168.0.23       # 터미널 2: 노트북 IP
 ```
 
 - 노트북 방화벽이 켜져 있으면 `sudo ufw allow 5555/udp`

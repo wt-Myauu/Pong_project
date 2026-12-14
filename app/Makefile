@@ -1,22 +1,20 @@
-# 응용 프로그램 빌드 (라즈베리 파이에서 make)
-CC      ?= gcc
-CFLAGS  += -Wall -Wextra -O2 -I../include
-LDLIBS  += -pthread -lrt
+CC = $(CROSS_COMPILE)gcc
+PWD = $(CURDIR)
+
+# -static: PC 와 파이의 glibc 버전이 달라도 파이에서 실행되도록 정적 링크함
+CFLAGS = -Wall -Wextra -O2 -static -I../include
+# -lrt: HDMI 뷰어용 공유 메모리(shm_open)
+LDLIBS = -pthread -lrt
 
 SRCS = main.c game.c rank.c view.c input.c output.c view_shm.c
-OBJS = $(SRCS:.c=.o)
 HDRS = game.h rank.h shared.h view_shm.h ../include/pong_dev.h
-TARGET = pong
 
-all: $(TARGET)
+all: pong
 
-$(TARGET): $(OBJS)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
-
-%.o: %.c $(HDRS)
-	$(CC) $(CFLAGS) -c -o $@ $<
+pong: $(SRCS) $(HDRS)
+	$(CC) $(CFLAGS) -o pong $(SRCS) $(LDLIBS)
 
 clean:
-	rm -f $(OBJS) $(TARGET)
+	rm -f pong *.o
 
 .PHONY: all clean
