@@ -26,6 +26,7 @@ struct cpu_level {
 	int move_ticks;  /* 패들이 몇 프레임마다 한 칸 움직이는지 */
 	int miss_pct;    /* 목표를 일부러 빗나가게 할 확률(%) */
 	int think;       /* 판단 방식: 1 단순 계산, 2 노려 치기, 3 시뮬레이션 */
+	int sims;        /* 3단계: 후보 하나당 시뮬레이션 횟수 */
 };
 
 extern const struct cpu_level CPU_LEVELS[NUM_LEVELS];
@@ -56,7 +57,9 @@ struct game {
 	int serve_dy;    /* 멈춤이 끝나면 서브할 방향 */
 	int cpu_err;     /* 이번 공에서 CPU 가 빗나갈 칸 수 */
 	int cpu_tick;
-	int cpu_target;  /* 이번 공에서 CPU 패들 가운데가 갈 x (공이 CPU 쪽으로 출발할 때 정함) */	char name[4];    /* 이니셜 3글자 */
+	int cpu_target;  /* 이번 공에서 CPU 패들 가운데가 갈 x (공이 CPU 쪽으로 출발할 때 정함) */
+	int cpu_ask;     /* 3단계 계산 요청 번호. 늘어나면 main 이 AI 스레드에 넘김 */
+	char name[4];    /* 이니셜 3글자 */
 	int name_pos;
 	int rank;        /* 이번 기록의 순위, 0 = 순위권 밖 */
 	int need_save;   /* 랭킹이 바뀌어 파일에 써야 함 (main 이 확인하고 비움) */
@@ -74,6 +77,10 @@ void step_x(int *x, int *dx);
 
 /* 2단계: 사람 패들에서 가장 먼 곳으로 보내는 칸으로 받음 */
 int ai_aim(const struct game *s);
+
+/* 3단계: 칸마다 앞으로의 랠리를 sims 번 시뮬레이션해 승률이 가장 높은 칸으로 받음
+ * seed: rand_r 용 (스레드마다 따로) */
+int ai_search(const struct game *s, unsigned *seed);
 
 /* ---------- 화면 내용 (view.c): 버퍼만 채우고 장치에는 쓰지 않음 ---------- */
 

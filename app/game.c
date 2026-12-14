@@ -21,10 +21,10 @@
  * CPU 가 움직일 수 있는 칸 수 ≈ react_y × BALL_TICKS ÷ move_ticks
  * 가운데에서 경기장 끝까지는 약 11칸이므로, 이보다 작으면 사람이 끝 칸으로 꺾어 쳐서 점수를 낼 수 있다. */
 const struct cpu_level CPU_LEVELS[NUM_LEVELS] = {
-	/* react_y, move_ticks, miss_pct, think */
-	{  9, 9, 20, 1 },   /* EASY:   1단계 단순 계산, 약 6칸 */
-	{ 10, 8, 10, 2 },   /* NORMAL: 2단계 노려 치기, 약 7.5칸 */
-	{ 11, 7,  5, 3 },   /* HARD:   3단계 시뮬레이션, 약 9.4칸 */
+	/* react_y, move_ticks, miss_pct, think, sims */
+	{  9, 9, 20, 1,    0 },   /* EASY:   1단계 단순 계산, 약 6칸 */
+	{ 10, 8, 10, 2,    0 },   /* NORMAL: 2단계 노려 치기, 약 7.5칸 */
+	{ 11, 7,  5, 3, 2000 },   /* HARD:   3단계 시뮬레이션, 약 9.4칸 */
 };
 
 /* ---------- 공과 패들 ---------- */
@@ -74,7 +74,8 @@ static int predict_x(const struct game *s)
 
 /* CPU 쪽으로 새 공이 갈 때마다 이번에 빗나갈지, 어느 칸으로 받을지 정함
  *   1단계: 공이 올 곳에 패들 가운데를 맞춤 (직진으로 되돌려 보냄)
- *   2단계: 사람 패들에서 가장 먼 곳으로 보내는 칸을 고름 (ai_aim) */
+ *   2단계: 사람 패들에서 가장 먼 곳으로 보내는 칸을 고름 (ai_aim)
+ *   3단계: 일단 2단계로 정해 두고, AI 스레드에 시뮬레이션을 요청 (결과가 오면 덮어씀) */
 static void cpu_new_ball(struct game *s)
 {
 	const struct cpu_level *lv = &CPU_LEVELS[s->level];
@@ -89,6 +90,8 @@ static void cpu_new_ball(struct game *s)
 		s->cpu_target = predict_x(s);
 	else
 		s->cpu_target = ai_aim(s);
+	if (lv->think == 3)
+		s->cpu_ask++;
 }
 
 /* 한 프레임마다 불러서 CPU 패들을 움직임 */
