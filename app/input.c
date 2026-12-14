@@ -1,30 +1,35 @@
 /*
- * input.c — 입력 스레드 (담당: 김준식)  요구사항 F-01, F-03, F-06, N-02
- *
- * /dev/rotary0, /dev/rotary1 에서 회전량, /dev/button0, /dev/button1 에서 누름을 읽어
- * g_state.rotary_delta / button_pressed 에 더해 둔다. 로직 스레드가 가져가며 0 으로 비운다.
+ * input.c — 입력 스레드: 약 1ms 마다 로터리 2개를 읽어 shared 에 쌓음
  */
-#include <fcntl.h>
 #include <unistd.h>
-#include "state.h"
-#include "threads.h"
+#include "pong_dev.h"
+#include "shared.h"
 
 void *input_thread(void *arg)
 {
-	(void)arg;
-	/* TODO: 장치 4개 open */
+	struct shared *sh = arg;
+	struct rotary_data rd;
+	int i;
 
-	while (g_running) {
-		/* TODO: 로터리 read → struct rotary_data
-		 *       버튼 read → 눌림 감지 (누르는 순간 한 번만)
-		 */
-		pthread_mutex_lock(&g_lock);
-		/* TODO: g_state.rotary_delta[i] += delta; g_state.button_pressed[i] = 1; */
-		pthread_mutex_unlock(&g_lock);
+	while (running) {
+		int delta[2] = { 0, 0 }, press[2] = { 0, 0 };
 
-		usleep(1000);   /* 약 1ms (N-02) */
+		for (i = 0; i < 2; i++) {
+			if (read(sh->dev.rot[i], &rd, sizeof(rd)) == sizeof(rd)) {
+				delta[i] = rd.delta;
+				press[i] = rd.pressed;
+			}
+		}
+
+		if (delta[0] || delta[1] || press[0] || press[1]) {
+			pthread_mutex_lock(&sh->lock);
+			for (i = 0; i < 2; i++) {
+				sh->in_delta[i] += delta[i];
+				sh->in_press[i] += press[i];
+			}
+			pthread_mutex_unlock(&sh->lock);
+		}
+		usleep(1000);
 	}
-
-	/* TODO: close */
 	return NULL;
 }
