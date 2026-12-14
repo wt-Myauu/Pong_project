@@ -5,17 +5,19 @@
 
 ## 1. 파일별 역할
 
-`.c` 6개, `.h` 3개로 되어 있다.
+`.c` 8개, `.h` 3개로 되어 있다.
 
 | 파일 | 역할 | 장치·스레드 코드 |
 |---|---|---|
-| [game.h](../app/game.h) | 게임 상수, 게임 상태 구조체 `struct game`, `logic_tick`과 화면 내용 함수 선언 | 없음 |
-| [game.c](../app/game.c) | 게임 규칙(서브, 패들 충돌, 실점, 상태 전환)과 1P 모드의 CPU 상대 | 없음 |
+| [game.h](../app/game.h) | 게임 상수, CPU 난이도 구조체, 게임 상태 구조체 `struct game`, `logic_tick`·CPU 판단·화면 내용 함수 선언 | 없음 |
+| [game.c](../app/game.c) | 게임 규칙(서브, 패들 충돌, 실점, 상태 전환)과 1P 모드의 CPU 상대(1단계, 난이도 표) | 없음 |
+| [ai.c](../app/ai.c) | CPU 판단 2단계(노려 치기)와 3단계(시뮬레이션) | 없음 |
 | [rank.h](../app/rank.h) / [rank.c](../app/rank.c) | 난이도별 랭킹: 정렬, 파일 읽기·쓰기 | 없음 |
 | [view.c](../app/view.c) | 게임 상태를 매트릭스 비트맵, LCD 글자, LED 비트로 바꾸기 | 없음 |
 | [shared.h](../app/shared.h) | 스레드끼리 함께 쓰는 데이터, 장치 fd 묶음, 스레드 함수 선언 | 있음 |
 | [input.c](../app/input.c) | 입력 스레드: 로터리 2개 읽기 | 있음 |
 | [output.c](../app/output.c) | 출력 스레드: 매트릭스, LCD, LED, 부저에 쓰기 | 있음 |
+| [ai_thread.c](../app/ai_thread.c) | AI 스레드: HARD의 3단계 시뮬레이션을 다른 코어에서 계산 | 있음 |
 | [main.c](../app/main.c) | 시작점: 장치 열기·닫기, 스레드 생성, 로직 루프 | 있음 |
 | [Makefile](../app/Makefile) | 빌드 (`make` 하면 실행 파일 `pong`) | |
 
@@ -23,8 +25,8 @@
 
 **장치를 건드리는 코드와 건드리지 않는 코드를 나눴다.**
 
-- **위쪽 3개 모듈** (game, rank, view): `open`, `read`, `write`, `ioctl`, `pthread`를 쓰지 않는다. 라즈베리 파이 없이 PC에서도 컴파일하고 테스트할 수 있다.
-- **아래쪽 3개 모듈** (input, output, main): 장치와 스레드를 다룬다. 게임 규칙은 모른 채 위 모듈의 함수를 부르기만 한다.
+- **위쪽 4개 모듈** (game, ai, rank, view): `open`, `read`, `write`, `ioctl`, `pthread`를 쓰지 않는다. 라즈베리 파이 없이 PC에서도 컴파일하고 테스트할 수 있다.
+- **아래쪽 4개 모듈** (input, output, ai_thread, main): 장치와 스레드를 다룬다. 게임 규칙은 모른 채 위 모듈의 함수를 부르기만 한다.
 
 파일 안에서만 쓰는 함수는 모두 `static`으로 숨겼다. 그래서 헤더에는 다른 파일이 실제로 부르는 함수만 남아 있다.
 
@@ -34,8 +36,10 @@
 main.c ───► shared.h, rank.h
 input.c ──► shared.h
 output.c ─► shared.h
+ai_thread.c ► shared.h
 view.c ───► game.h, rank.h
 game.c ───► game.h, rank.h
+ai.c ─────► game.h
 rank.c ───► rank.h
 
 shared.h ─► game.h
@@ -58,26 +62,28 @@ main()
  ├─ srand(time)          서브 방향, CPU 실수 확률용
  ├─ rank_load()          ranking.txt 읽기 (없으면 빈 랭킹)
  ├─ state = ST_MODE      플레이어 선택 화면부터
- ├─ 입력 스레드, 출력 스레드 생성
+ ├─ 입력 스레드, 출력 스레드, AI 스레드 생성
  │
  ├─ while (running)      ← main 이 로직 스레드가 됨, 약 16ms 마다
  │    ├─ 잠금
  │    ├─ logic_tick()    입력을 반영해 게임 한 프레임 진행
  │    ├─ 입력 버퍼 비우기, need_save 확인
+ │    ├─ cpu_ask 가 늘었으면 게임 상태를 ai_req 에 복사하고 AI 스레드 깨우기
  │    ├─ 잠금 해제
  │    └─ need_save 였으면 rank_save()   ← 파일 쓰기는 잠금 밖에서
  │
- ├─ 두 스레드가 끝나기를 기다림 (pthread_join)
+ ├─ AI 스레드 깨우기 (pthread_cond_broadcast), 세 스레드가 끝나기를 기다림 (pthread_join)
  └─ close_devices()
 ```
 
-### 2.2 스레드 3개와 데이터 흐름
+### 2.2 스레드 4개와 데이터 흐름
 
 | 스레드 | 파일 | 주기 | 하는 일 |
 |---|---|---|---|
 | 입력 | input.c | 약 1ms | 로터리 2개를 읽어 `in_delta`, `in_press`에 더함 |
 | 로직 | main.c (main) | 약 16ms | 입력을 가져가 `logic_tick`으로 게임 상태를 바꿈 |
 | 출력 | output.c | 약 16ms | 게임 상태를 복사해 매트릭스, LCD, LED, 부저에 씀 |
+| AI | ai_thread.c | 요청이 올 때 | HARD에서 공이 CPU 쪽으로 출발할 때마다 `ai_search`로 받을 칸을 계산해 `cpu_target`을 바꿈 |
 
 ```
  /dev/rotary0,1                                          /dev/matrix, lcd, led, buzzer
@@ -92,7 +98,15 @@ main()
                          ranking.txt
 ```
 
-세 스레드가 함께 쓰는 것은 모두 `struct shared` 하나에 들어 있고, 잠금(`lock`) 하나로 보호한다.
+AI 스레드는 로직 스레드와 조건 변수(`ai_cond`)로 주고받는다.
+
+```
+[로직 스레드] ── cpu_ask 증가 ──► ai_req 복사 + signal ──► [AI 스레드]
+      ▲                                                     │ 잠금 밖에서 ai_search
+      └──────── game.cpu_target 덮어쓰기 (같은 공일 때만) ◄──┘
+```
+
+네 스레드가 함께 쓰는 것은 모두 `struct shared` 하나에 들어 있고, 잠금(`lock`) 하나로 보호한다.
 
 **잠금 규칙**: 잠금 안에서는 복사와 갱신만 한다. 장치 I/O와 파일 쓰기는 잠금을 푼 뒤에 한다. 그래야 LCD처럼 느린 장치에 쓰는 동안 다른 스레드가 기다리지 않는다.
 
@@ -152,10 +166,10 @@ stateDiagram-v2
 1. 경기 시간 `frames`를 1 늘린다.
 2. 1P 패들을 로터리 회전량만큼 움직인다. 2P 모드면 2P 패들도 움직인다.
 3. 실점 뒤 멈춤(`pause`) 중이면 남은 프레임을 줄이고, 0이 되면 점수를 딴 쪽이 실점한 쪽으로 서브한다. 이번 프레임은 여기서 끝난다.
-4. 1P 모드면 CPU 패들을 움직인다 (`cpu_update`).
+4. 1P 모드면 CPU 패들을 `cpu_target` 쪽으로 움직인다 (`cpu_update`).
 5. 6프레임(`BALL_TICKS`)마다 공을 한 칸 움직인다 (`ball_move`).
    - 패들 바로 앞 줄(y = 1 또는 14)에 왔으면 `paddle_check`로 맞았는지 판정한다.
-   - 맞으면: 맞은 칸에 따라 좌우 기울기를 정하고 위아래 방향을 뒤집는다. 짧게 삑.
+   - 맞으면: 맞은 칸에 따라 좌우 기울기를 정하고(왼쪽 칸 → 왼쪽 45°, 가운데 → 직진, 오른쪽 칸 → 오른쪽 45°) 위아래 방향을 뒤집는다. 짧게 삑. 1P가 받아쳤으면 CPU가 받을 칸을 정한다 (`cpu_new_ball`).
    - 놓치면: 공을 패들 줄까지 보여 주고 목숨 -1. 길게 삐-. 목숨이 0이면 경기 끝, 아니면 30프레임 멈춘다.
 
 ---
@@ -186,7 +200,7 @@ stateDiagram-v2
 | 선수 | `paddle[2]`, `lives[2]`, `winner` |
 | 시간 | `frames`(경기 시간), `countdown`, `msg`(결과 화면 남은 프레임), `tick`(공 이동 주기), `pause`(실점 뒤 멈춤), `serve_dy` |
 | 효과음 | `beep`(부저를 켤 남은 프레임) |
-| CPU | `cpu_err`(이번 공에서 빗나갈 칸 수), `cpu_tick` |
+| CPU | `cpu_err`(이번 공에서 빗나갈 칸 수), `cpu_tick`, `cpu_target`(패들 가운데가 갈 x), `cpu_ask`(3단계 계산 요청 번호) |
 | 랭킹 | `name[4]`, `name_pos`, `rank`, `need_save` |
 
 **공개 함수**
@@ -194,26 +208,37 @@ stateDiagram-v2
 | 함수 | 정의된 곳 | 부르는 곳 |
 |---|---|---|
 | `logic_tick` | game.c | main.c |
+| `step_x` | game.c | game.c, ai.c (같은 반사 규칙) |
+| `ai_aim` | ai.c | game.c (NORMAL, HARD의 첫 목표) |
+| `ai_search` | ai.c | ai_thread.c (HARD) |
 | `build_bitmap`, `build_lcd`, `build_led` | view.c | output.c |
 
 ### 3.2 game.c — 게임 규칙과 CPU
 
-밖에서 부르는 입구는 `logic_tick` 하나이고, 나머지는 모두 `static`이다. 파일은 위에서부터 네 부분으로 되어 있다.
+밖에서 부르는 입구는 `logic_tick`과 `step_x`(ai.c도 같은 반사 규칙을 씀)이고, 나머지는 모두 `static`이다. 파일은 위에서부터 네 부분으로 되어 있다.
 
-**① CPU 난이도 표** (파일 맨 위)
+**① CPU 난이도 표** (파일 맨 위, 구조체 선언은 game.h)
 
 ```c
-struct cpu_level { int react_y, move_ticks, miss_pct; };
-static const struct cpu_level CPU_LEVELS[NUM_LEVELS] = { ... };
+struct cpu_level { int react_y, move_ticks, miss_pct, think, sims; };
+const struct cpu_level CPU_LEVELS[NUM_LEVELS] = { ... };
 ```
 
-| 값 | 뜻 | 지금 값 |
-|---|---|---|
-| `react_y` | 위로 오는 공이 이 y까지 올라오면 따라가기 시작 | 14 |
-| `move_ticks` | CPU 패들이 몇 프레임마다 한 칸 움직이는지 | 6 |
-| `miss_pct` | 일부러 빗나갈 확률(%) | 25 |
+| 값 | 뜻 | EASY | NORMAL | HARD |
+|---|---|---|---|---|
+| `react_y` | 위로 오는 공이 이 y까지 올라오면 따라가기 시작 | 9 | 10 | 11 |
+| `move_ticks` | CPU 패들이 몇 프레임마다 한 칸 움직이는지 | 9 | 8 | 7 |
+| `miss_pct` | 일부러 빗나갈 확률(%) | 20 | 10 | 5 |
+| `think` | 판단 방식 (아래 표) | 1 | 2 | 3 |
+| `sims` | 3단계: 후보 하나당 시뮬레이션 횟수 | 0 | 0 | 2000 |
 
-지금은 세 난이도 모두 같은 값이다. 이 값이면 CPU가 경기장 끝까지 따라갈 수 있어서, CPU가 놓치는 건 `miss_pct`로 일부러 빗나갈 때뿐이다.
+CPU가 움직일 수 있는 칸 수는 약 `react_y × BALL_TICKS ÷ move_ticks`이다(EASY 6칸, NORMAL 7.5칸, HARD 9.4칸). 가운데에서 끝까지는 약 11칸이라서, 사람이 패들 끝 칸으로 꺾어 치면 CPU가 못 따라갈 수 있다. 값은 시작값이고, 실제로 경기해 보며 조정한다.
+
+| `think` | 이름 | CPU가 받을 칸을 고르는 방법 | 계산하는 곳 |
+|---|---|---|---|
+| 1 | 단순 계산 | 공이 올 x에 패들 가운데를 맞춤 (직진으로 되돌림) | `predict_x` (game.c) |
+| 2 | 노려 치기 | 칸 3개 중 제시간에 닿는 것마다 공이 사람 줄 어디에 떨어질지 계산하고, 사람 패들에서 가장 먼 칸을 고름 | `ai_aim` (ai.c) |
+| 3 | 시뮬레이션 | 닿는 칸마다 앞으로의 랠리를 `sims`번 시뮬레이션해(사람의 반응 지연·속도·오차·노리는 칸은 무작위로 가정) 승점이 가장 높은 칸을 고름 | `ai_search` (ai.c), AI 스레드 |
 
 **② 공과 패들**
 
@@ -228,8 +253,28 @@ static const struct cpu_level CPU_LEVELS[NUM_LEVELS] = { ... };
 | 함수 | 하는 일 |
 |---|---|
 | `predict_x(s)` | 공이 위 줄(y = 0)에 닿을 때의 x를 `step_x`로 미리 계산 |
-| `cpu_new_ball(s)` | 공이 CPU 쪽으로 출발할 때마다 `miss_pct`% 확률로 `cpu_err`를 ±2로 정함 |
-| `cpu_update(s)` | 공이 위로 오고 `react_y`보다 위에 있으면 목표 = 예측 x + `cpu_err`, 아니면 가운데로 돌아감. `move_ticks` 프레임마다 목표 쪽으로 한 칸 |
+| `cpu_new_ball(s)` | 공이 CPU 쪽으로 출발할 때마다 `miss_pct`% 확률로 `cpu_err`를 ±2로 정하고, `think`에 따라 `cpu_target`을 정함. 3단계는 먼저 `ai_aim`으로 정해 두고 `cpu_ask`를 늘려 AI 스레드에 계산을 요청 |
+| `cpu_update(s)` | 공이 위로 오고 `react_y`보다 위에 있으면 목표 = `cpu_target` + `cpu_err`, 아니면 가운데로 돌아감. `move_ticks` 프레임마다 목표 쪽으로 한 칸 |
+
+### 3.2.1 ai.c — CPU 판단 2·3단계
+
+| 함수 | 하는 일 |
+|---|---|
+| `land_x` (static) | 공을 정한 줄까지 `step_x`로 따라간 x |
+| `make_plan` (static) | 받을 칸 후보(가운데 칸 먼저) 중 `react_y`·`move_ticks` 제한으로 제시간에 닿는 것만 모음. 없으면 가장 가까운 후보 |
+| `ai_aim` | 2단계. 후보마다 받아친 공이 사람 줄에 닿을 x를 구해 사람 패들 가운데에서 가장 먼 후보 |
+| `hit_cell`, `move_to`, `rally` (static) | 3단계 시뮬레이션 한 판. 사람 차례(무작위 사람 모델) → CPU 차례(1단계 + 난이도 제한)를 2번까지 진행. 사람이 놓치면 2점, CPU가 놓치면 0점, 승부가 안 나면 1점 |
+| `ai_search` | 3단계. 후보마다 `rally`를 `sims`번 돌려 점수 합이 가장 큰 후보 |
+
+`hit_cell`은 game.c `paddle_check`와 같은 판정 규칙이다. 한쪽을 바꾸면 다른 쪽도 같이 바꿔야 시뮬레이션이 실제 경기와 맞는다.
+
+### 3.2.2 ai_thread.c — AI 스레드
+
+1. `ai_cond`에서 기다리다가 `ai_seq`가 바뀌면 `ai_req`를 복사하고 잠금을 푼다.
+2. 잠금 밖에서 `ai_search`를 돌리고 걸린 시간을 잰다(`ai_us`). 계산하는 동안에도 다른 스레드는 멈추지 않는다.
+3. 다시 잠그고, 그 공이 아직 날아오는 중(`game.cpu_ask == 요청 번호`, 경기 중)일 때만 `cpu_target`을 덮어쓴다.
+
+난수는 `rand_r(&seed)`로 스레드마다 따로 쓴다.
 
 **④ 경기 진행**
 
@@ -292,12 +337,18 @@ struct shared {
 	int in_delta[2];       /* 입력 스레드가 쌓고 로직이 가져가며 비움 */
 	int in_press[2];
 	struct devices dev;    /* 열고 닫기는 main, 읽기·쓰기는 각 스레드 */
+
+	pthread_cond_t ai_cond;   /* 3단계 요청이 오면 AI 스레드를 깨움 */
+	struct game ai_req;       /* 요청할 때의 게임 상태 복사본 */
+	int ai_seq;               /* 마지막으로 보낸 요청 번호 (game.cpu_ask) */
+	long ai_us;               /* 마지막 계산에 걸린 시간 (µs) */
 };
 
 extern volatile sig_atomic_t running;   /* 0 이 되면 모든 스레드가 끝남 */
 
 void *input_thread(void *arg);    /* arg = struct shared * */
 void *output_thread(void *arg);
+void *ai_thread(void *arg);
 ```
 
 main.c에 `static struct shared sh` 하나만 있고, 스레드를 만들 때 `&sh`를 인자로 넘긴다. 그래서 전역 변수는 `running` 하나뿐이다.
@@ -342,7 +393,8 @@ main.c에 `static struct shared sh` 하나만 있고, 스레드를 만들 때 `&
 
 - `logic_tick`, 입력 버퍼 비우기, `need_save` 확인을 **한 번의 잠금 안에서** 한다. 그래서 입력이 프레임 사이에 사라지지 않는다.
 - `rank_save`(파일 쓰기)는 잠금을 푼 뒤에 한다. 랭킹 표 `ranks`는 로직 스레드만 쓰므로 잠금 밖에서 읽어도 안전하다.
-- `running`이 0이 되면 세 루프가 모두 빠져나오고, 스레드가 끝나기를 기다린 뒤 장치를 닫는다.
+- 3단계 요청(`cpu_ask`가 늘었는지 확인하고 `ai_req`에 복사)도 같은 잠금 안에서 한다. 계산은 AI 스레드가 잠금 밖에서 하므로 로직 프레임이 밀리지 않는다.
+- `running`이 0이 되면 루프가 모두 빠져나온다. 조건 변수에서 잠든 AI 스레드는 `pthread_cond_broadcast`로 깨운 뒤, 스레드가 끝나기를 기다리고 장치를 닫는다.
 
 ### 3.9 Makefile
 
@@ -364,7 +416,8 @@ sudo ./pong   # 드라이버 모듈(insmod)을 먼저 올려 둘 것
 | 목숨 수, 패들 길이 | game.h `LIVES_MAX`, `PADDLE_LEN` (목숨은 LED가 5개씩이라 5 이하) |
 | 카운트다운·결과 화면 시간 | game.h `COUNTDOWN_FRAMES`, `MSG_FRAMES` |
 | 1P와 CPU 위치 바꾸기 | game.h `TOP_Y`, `BOTTOM_Y` |
-| 난이도별 CPU 세기 | game.c 맨 위 `CPU_LEVELS[]` |
+| 난이도별 CPU 세기 | game.c 맨 위 `CPU_LEVELS[]` (반응·속도·실수 확률, 판단 단계 `think`, 3단계 시뮬레이션 횟수 `sims`) |
+| 3단계 사람 모델, 내다보는 깊이 | ai.c `rally`의 무작위 범위, `RALLY_TURNS` |
 | 효과음 길이 | game.c에서 `beep =` 하는 곳 (타격, 실점, 카운트다운) |
 | LCD 문구 | view.c `build_lcd` |
 | 랭킹 개수, 파일 이름 | rank.h `RANK_MAX`, `RANK_FILE` |
