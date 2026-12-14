@@ -111,24 +111,25 @@ static void cpu_update(struct game *s)
 
 /* ---------- 경기 진행 ---------- */
 
-/* dy: +1 이면 아래(1P) 쪽으로, -1 이면 위(CPU 또는 2P) 쪽으로 */
+/* 서브하는 쪽 패들 가운데 바로 앞에서 공이 출발
+ * dy: +1 이면 위(CPU 또는 2P)가 서브해 아래(1P) 쪽으로, -1 이면 아래(1P)가 서브해 위쪽으로 */
 static void serve(struct game *s, int dy)
 {
-	s->ball_x = rand() % (MATRIX_COLS - 4) + 2;
-	s->ball_y = MATRIX_ROWS / 2;
+	int server = (dy > 0) ? 1 : 0;
+
+	s->ball_x = s->paddle[server] + PADDLE_LEN / 2;
+	s->ball_y = (server == 1) ? TOP_Y + 1 : BOTTOM_Y - 1;
 	s->dx = (rand() % 2) ? 1 : -1;
 	s->dy = dy;
 	if (dy < 0)
 		cpu_new_ball(s);
 }
 
-/* 패들의 맞은 칸(0 왼쪽, 1 가운데, 2 오른쪽)에 따라 나가는 방향을 랜덤으로 고름 */
+/* 패들의 맞은 칸(0 왼쪽, 1 가운데, 2 오른쪽)에 따라 나가는 방향이 정해짐
+ * 왼쪽 → 왼쪽 45°, 가운데 → 직진, 오른쪽 → 오른쪽 45° */
 static void bounce(struct game *s, int cell)
 {
-	if (cell == 1)
-		s->dx = rand() % 3 - 1;          /* 왼쪽 45°, 직진, 오른쪽 45° */
-	else
-		s->dx = (rand() % 2) ? 1 : -1;   /* 왼쪽 45°, 오른쪽 45° */
+	s->dx = cell - 1;
 }
 
 static void match_end(struct game *s)
@@ -175,7 +176,7 @@ static void paddle_check(struct game *s, int p)
 		match_end(s);
 	} else {
 		s->pause = 30;
-		s->serve_dy = (p == 0) ? 1 : -1;   /* 실점한 쪽으로 다시 서브 */
+		s->serve_dy = (p == 0) ? 1 : -1;   /* 점수를 딴 쪽이 실점한 쪽으로 서브 */
 	}
 }
 
@@ -236,7 +237,7 @@ void logic_tick(struct game *s, struct rank_table *rk, const int *delta, const i
 			s->beep = 5;
 		if (--s->countdown == 0) {
 			s->state = ST_PLAYING;
-			serve(s, 1);   /* 첫 서브는 1P 쪽으로 */
+			serve(s, (rand() % 2) ? 1 : -1);   /* 첫 서브는 랜덤으로 한쪽이 */
 		}
 		break;
 	case ST_PLAYING:
