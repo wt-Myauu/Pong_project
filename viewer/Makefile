@@ -28,7 +28,7 @@ APP = ../app
 HDRS = render.h interp.h $(APP)/view_shm.h $(APP)/game.h $(APP)/rank.h ../include/pong_dev.h
 
 VIEW_SRCS   = pong_view.c render.c interp.c $(APP)/view_shm.c $(APP)/rank.c
-MOCK_SRCS   = mock.c $(APP)/view_shm.c $(APP)/game.c $(APP)/rank.c
+MOCK_SRCS   = mock.c $(APP)/view_shm.c $(APP)/game.c $(APP)/ai.c $(APP)/rank.c
 BRIDGE_SRCS = bridge.c $(APP)/view_shm.c
 
 all: hello_hdmi pong_view pong_mock pong_bridge
