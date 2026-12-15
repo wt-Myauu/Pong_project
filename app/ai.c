@@ -41,42 +41,60 @@ static void make_plan(const struct game *s, struct plan *p)
 {
 	const struct cpu_level *lv = &CPU_LEVELS[s->level];
 	static const int order[3] = { 1, 0, 2 };
-	int nx = land_x(s->ball_x, s->ball_y, s->dx, TOP_Y);
-	int now = s->paddle[1] + PADDLE_LEN / 2;
-	int react = (s->ball_y < lv->react_y) ? s->ball_y : lv->react_y;
-	int reach = react * BALL_TICKS / lv->move_ticks;   /* 공이 오기 전까지 움직일 수 있는 칸 수 */
+	int land = land_x(s->ball_x, s->ball_y, s->dx, TOP_Y);   /* 공이 CPU 줄에 들어올 x */
+	int cpu_now = s->paddle[1] + PADDLE_LEN / 2;              /* CPU 패들 가운데 x */
+	int react, rows_left, frames_left, reach;
 	int best_gap = MATRIX_COLS;
 	int i;
 
+	/* CPU 가 움직일 수 있는 칸 수 (reach) 구하기
+	 *   공이 react_y 줄에 오면 CPU 가 움직이기 시작함 → 그때부터 공이 CPU 줄까지 남은 줄 수 = react_y
+	 *   (공이 이미 react_y 안쪽이면 지금 y 가 남은 줄 수)
+	 *   공 한 줄 = BALL_TICKS 프레임, 패들 한 칸 = move_ticks 프레임 */
+	react = lv->react_y;
+	if (s->ball_y < react)
+		react = s->ball_y;
+	rows_left = react;
+	frames_left = rows_left * BALL_TICKS;       /* 공이 올 때까지 남은 프레임 */
+	reach = frames_left / lv->move_ticks;       /* 그동안 패들이 갈 수 있는 칸 수 */
+
 	/* 공이 react_y 보다 멀면 CPU 는 그동안 가운데로 가 있음 (game.c cpu_update) */
 	if (s->ball_y > lv->react_y) {
-		int back = (s->ball_y - lv->react_y) * BALL_TICKS / lv->move_ticks;
+		int far_rows = s->ball_y - lv->react_y;       /* 반응하기 전까지 공이 지나갈 줄 수 */
+		int far_frames = far_rows * BALL_TICKS;
+		int back = far_frames / lv->move_ticks;       /* 그동안 가운데로 돌아갈 수 있는 칸 수 */
 		int mid = MATRIX_COLS / 2;
 
-		if (now < mid)
-			now = (now + back < mid) ? now + back : mid;
-		else
-			now = (now - back > mid) ? now - back : mid;
+		if (cpu_now < mid) {
+			cpu_now += back;          /* 오른쪽으로 돌아가되 */
+			if (cpu_now > mid)
+				cpu_now = mid;        /* 가운데를 넘지 않음 */
+		} else {
+			cpu_now -= back;          /* 왼쪽으로 돌아가되 */
+			if (cpu_now < mid)
+				cpu_now = mid;        /* 가운데를 넘지 않음 */
+		}
 	}
 
 	p->n = 0;
 	p->x1 = land_x(s->ball_x, s->ball_y, s->dx, TOP_Y + 1);
-	p->nearest = nx;
+	p->nearest = land;
 
 	for (i = 0; i < 3; i++) {
-		int left = nx - order[i];
-		int center = left + PADDLE_LEN / 2;
-		int gap = abs(center - now);
+		int cell = order[i];                      /* 이번에 볼 받는 칸 */
+		int left = land - cell;                   /* cell 칸으로 받으려면 패들 왼쪽 끝이 갈 x */
+		int center = left + PADDLE_LEN / 2;       /* 그때 패들 가운데 x */
+		int gap = abs(center - cpu_now);          /* 거기까지 움직여야 할 칸 수 */
 
 		if (left < 0 || left > PADDLE_MAX)
-			continue;
+			continue;   /* 패들이 경기장 밖으로 나가야 하는 칸은 못 씀 */
 		if (gap < best_gap) {
 			best_gap = gap;
 			p->nearest = center;
 		}
 		if (gap > reach)
-			continue;
-		p->cell[p->n] = order[i];
+			continue;   /* 시간 안에 못 가는 칸 */
+		p->cell[p->n] = cell;
 		p->center[p->n] = center;
 		p->n++;
 	}
@@ -95,11 +113,13 @@ int ai_aim(const struct game *s)
 		return p.nearest;
 
 	for (i = 0; i < p.n; i++) {
-		int x = p.x1, dx = p.cell[i] - 1;
-		int dist;
+		int x = p.x1;
+		int dx = p.cell[i] - 1;   /* 맞은 칸 → 나가는 방향 (game.c bounce) */
+		int land, dist;
 
 		step_x(&x, &dx);   /* 받은 직후 한 칸 (game.c paddle_check 와 같음) */
-		dist = abs(land_x(x, TOP_Y + 2, dx, BOTTOM_Y) - human);
+		land = land_x(x, TOP_Y + 2, dx, BOTTOM_Y);   /* 사람 줄에 닿을 x */
+		dist = abs(land - human);                    /* 사람 패들 가운데에서 떨어진 칸 수 */
 		if (dist > best_dist) {
 			best_dist = dist;
 			best = i;
@@ -111,10 +131,15 @@ int ai_aim(const struct game *s)
 /* 패들을 target(왼쪽 끝 x) 쪽으로 최대 step 칸 움직임 */
 static int move_to(int paddle, int target, int step)
 {
-	if (target > paddle)
-		paddle = (paddle + step < target) ? paddle + step : target;
-	else
-		paddle = (paddle - step > target) ? paddle - step : target;
+	if (target > paddle) {
+		paddle += step;           /* 오른쪽으로 가되 */
+		if (paddle > target)
+			paddle = target;      /* 목표를 지나치지 않음 */
+	} else {
+		paddle -= step;           /* 왼쪽으로 가되 */
+		if (paddle < target)
+			paddle = target;      /* 목표를 지나치지 않음 */
+	}
 	if (paddle < 0)
 		paddle = 0;
 	if (paddle > PADDLE_MAX)
@@ -126,14 +151,17 @@ static int move_to(int paddle, int target, int step)
  * 공이 패들 줄에 들어갈 칸이나 지금 칸이 패들에 닿으면 맞은 칸(0~2), 놓치면 -1 */
 static int hit_cell(int x, int dx, int paddle)
 {
-	int nx = x, ndx = dx;
-	int cell;
+	int next_x = x, next_dx = dx;   /* 공이 다음에 갈 칸 */
+	int cell, hit;
 
-	step_x(&nx, &ndx);
-	cell = nx - paddle;
+	step_x(&next_x, &next_dx);
+	cell = next_x - paddle;
 	if (cell < 0 || cell >= PADDLE_LEN)
-		cell = x - paddle;
-	return (cell >= 0 && cell < PADDLE_LEN) ? cell : -1;
+		cell = x - paddle;   /* 패들 모서리에 스친 공도 맞은 걸로 */
+	hit = (cell >= 0 && cell < PADDLE_LEN);
+	if (!hit)
+		return -1;
+	return cell;
 }
 
 /* 3단계 시뮬레이션 한 판: CPU 가 cell 칸으로 받은 뒤의 랠리를 공 한 칸 단위로 진행
@@ -141,62 +169,79 @@ static int hit_cell(int x, int dx, int paddle)
 static int rally(const struct game *s, int x1, int cell, int cpu_center, unsigned *seed)
 {
 	const struct cpu_level *lv = &CPU_LEVELS[s->level];
-	int bx = x1, by = TOP_Y + 2, bdx = cell - 1;
-	int human = s->paddle[0];
-	int cpu = cpu_center - PADDLE_LEN / 2;
+	int ball_x = x1, ball_y = TOP_Y + 2;
+	int ball_dx = cell - 1;                             /* 맞은 칸 → 나가는 방향 */
+	int human = s->paddle[0];                           /* 사람 패들 왼쪽 끝 x */
+	int cpu = cpu_center - PADDLE_LEN / 2;              /* CPU 패들 왼쪽 끝 x */
+	int cpu_home = MATRIX_COLS / 2 - PADDLE_LEN / 2;    /* CPU 패들이 가운데 있을 때 왼쪽 끝 x */
 	int credit = 0;   /* CPU 가 움직일 수 있게 쌓인 프레임 (move_ticks 마다 한 칸) */
 	int turn, t, c;
 
-	step_x(&bx, &bdx);   /* CPU 가 받은 직후 한 칸 */
+	step_x(&ball_x, &ball_dx);   /* CPU 가 받은 직후 한 칸 */
 
 	for (turn = 0; turn < RALLY_TURNS; turn++) {
 		/* ---- 사람 차례: 반응 지연, 속도, 예측 오차, 노리는 칸을 무작위로 가정 ---- */
-		int react = rand_r(seed) % 5;            /* 공이 몇 칸 온 뒤에 움직이기 시작 */
-		int speed = 1 + rand_r(seed) % 2;        /* 공 한 칸 동안 움직이는 칸 수 */
-		int aim = rand_r(seed) % 3;              /* 받으려는 칸 */
-		int err = rand_r(seed) % 3 - 1;          /* 예측 오차 */
-		int target = land_x(bx, by, bdx, BOTTOM_Y) - aim + err;
+		/* (아래 4줄은 rand_r 을 부르는 순서가 결과에 영향을 주므로 순서를 바꾸지 않는다) */
+		int react = rand_r(seed) % 5;            /* 0 ~ 4: 공이 몇 칸 온 뒤에 움직이기 시작 */
+		int speed = 1 + rand_r(seed) % 2;        /* 1 ~ 2: 공 한 칸 동안 움직이는 칸 수 */
+		int aim = rand_r(seed) % 3;              /* 0 ~ 2: 받으려는 칸 */
+		int err = rand_r(seed) % 3 - 1;          /* -1 ~ +1: 예측 오차 */
+		int land = land_x(ball_x, ball_y, ball_dx, BOTTOM_Y);   /* 공이 사람 줄에 닿을 x */
+		int target = land - aim + err;           /* 사람 패들 왼쪽 끝이 갈 x */
 		int cpu_err = 0, cpu_target;
 
+		/* 공이 사람 패들 앞 줄에 올 때까지 한 줄씩 진행 */
 		for (t = 0; ; t++) {
 			if (t >= react)
 				human = move_to(human, target, speed);
-			/* 공이 사람 쪽으로 가는 동안 CPU 는 가운데로 돌아감 */
-			for (credit += BALL_TICKS; credit >= lv->move_ticks; credit -= lv->move_ticks)
-				cpu = move_to(cpu, MATRIX_COLS / 2 - PADDLE_LEN / 2, 1);
-			if (by == BOTTOM_Y - 1)
+			/* 공이 한 줄 가는 동안 BALL_TICKS 프레임이 쌓이고,
+			 * move_ticks 프레임이 모일 때마다 CPU 가 가운데 쪽으로 한 칸 */
+			credit += BALL_TICKS;
+			while (credit >= lv->move_ticks) {
+				credit -= lv->move_ticks;
+				cpu = move_to(cpu, cpu_home, 1);
+			}
+			if (ball_y == BOTTOM_Y - 1)
 				break;
-			by++;
-			step_x(&bx, &bdx);
+			ball_y++;
+			step_x(&ball_x, &ball_dx);
 		}
-		c = hit_cell(bx, bdx, human);
+		c = hit_cell(ball_x, ball_dx, human);
 		if (c < 0)
 			return 2;
-		bdx = c - 1;
-		by = BOTTOM_Y - 2;
-		step_x(&bx, &bdx);
+		ball_dx = c - 1;
+		ball_y = BOTTOM_Y - 2;
+		step_x(&ball_x, &ball_dx);
 
 		/* ---- CPU 차례: 1단계 방식 + 난이도 제한 (game.c cpu_update 와 같음) ---- */
-		if (rand_r(seed) % 100 < lv->miss_pct)
-			cpu_err = (rand_r(seed) % 2) ? 2 : -2;
-		cpu_target = land_x(bx, by, bdx, TOP_Y) + cpu_err;
+		if (rand_r(seed) % 100 < lv->miss_pct) {   /* 0 ~ 99 주사위로 빗나갈지 정함 */
+			int go_right = rand_r(seed) % 2;
 
-		for (;;) {
-			int goal = (by <= lv->react_y) ? cpu_target : MATRIX_COLS / 2;
-
-			for (credit += BALL_TICKS; credit >= lv->move_ticks; credit -= lv->move_ticks)
-				cpu = move_to(cpu, goal - PADDLE_LEN / 2, 1);
-			if (by == TOP_Y + 1)
-				break;
-			by--;
-			step_x(&bx, &bdx);
+			cpu_err = go_right ? 2 : -2;
 		}
-		c = hit_cell(bx, bdx, cpu);
+		cpu_target = land_x(ball_x, ball_y, ball_dx, TOP_Y) + cpu_err;
+
+		/* 공이 CPU 패들 앞 줄에 올 때까지 한 줄씩 진행 */
+		for (;;) {
+			int ball_near = (ball_y <= lv->react_y);
+			int goal = ball_near ? cpu_target : MATRIX_COLS / 2;   /* 패들 가운데가 갈 x */
+
+			credit += BALL_TICKS;
+			while (credit >= lv->move_ticks) {
+				credit -= lv->move_ticks;
+				cpu = move_to(cpu, goal - PADDLE_LEN / 2, 1);
+			}
+			if (ball_y == TOP_Y + 1)
+				break;
+			ball_y--;
+			step_x(&ball_x, &ball_dx);
+		}
+		c = hit_cell(ball_x, ball_dx, cpu);
 		if (c < 0)
 			return 0;
-		bdx = c - 1;
-		by = TOP_Y + 2;
-		step_x(&bx, &bdx);
+		ball_dx = c - 1;
+		ball_y = TOP_Y + 2;
+		step_x(&ball_x, &ball_dx);
 	}
 	return 1;
 }
