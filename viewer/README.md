@@ -134,16 +134,44 @@ cd viewer && ./pong_view           # 터미널 2 (SSH 로 실행해도 됨)
 
 게임을 `sudo` 로 실행하면 공유 메모리 파일이 root 소유가 되지만 읽기 권한(0644)이 있어 뷰어는 일반 사용자로 실행해도 된다.
 
+### VM 에서 파이용으로 크로스 컴파일
+
+파이에서 직접 빌드하지 않고, VM 에서 app 처럼 `CROSS_COMPILE` 을 export 해 두고 빌드해 파이에 복사한다.
+
+```sh
+export CROSS_COMPILE=aarch64-linux-gnu-
+cd viewer
+make clean
+make pong_mock pong_bridge                    # raylib 이 필요 없어 바로 됨 (정적 링크)
+make PLATFORM=DRM SYSROOT=~/pi-sysroot        # hello_hdmi, pong_view 까지 전부
+scp pong_view pong_mock pong_bridge 사용자@파이IP:~/
+```
+
+- `pong_view`, `hello_hdmi` 는 GL·EGL 정적 라이브러리가 없어서 정적 링크가 안 된다.
+  그래서 파이의 라이브러리를 복사해 둔 폴더(SYSROOT)에 맞춰 링크한다.
+- SYSROOT 만들기: 파이에 1-2 의 **DRM 빌드**로 raylib 을 설치한 뒤, 파이의 `/usr/include`, `/usr/lib`, `/usr/local` 을 VM 의 `~/pi-sysroot/usr/` 아래로 복사한다.
+  ```sh
+  mkdir -p ~/pi-sysroot/usr
+  rsync -a 사용자@파이IP:/usr/include 사용자@파이IP:/usr/lib 사용자@파이IP:/usr/local ~/pi-sysroot/usr/
+  ```
+- 오브젝트(.o)를 따로 만들지 않고 소스에서 바로 빌드하므로, 노트북용과 파이용을 번갈아 빌드할 때는 그 사이에 `make clean` 을 한다
+  (안 하면 이미 있는 파일을 최신으로 보고 다시 빌드하지 않는다).
+
 ### 파이의 진짜 게임을 노트북에서 보기 (개발용)
 
 `pong_bridge` 가 파이의 게임 상태를 와이파이(UDP)로 노트북에 보내 준다. 발표 때는 쓰지 않는다.
 파이에 raylib 을 설치하지 않아도 된다. 파이용 프로그램은 노트북에서 크로스 컴파일해 복사한다.
 
 ```sh
-# 노트북: 빌드
-cd app && make clean && make CROSS_COMPILE=aarch64-linux-gnu-   # 파이용 게임 (공유 메모리 포함)
-cd ../viewer && make && make pi                                 # 노트북용 뷰어·브리지 + 파이용 pong_bridge_pi
-scp ../app/pong pong_bridge_pi 사용자@파이IP:~/                  # 드라이버 .ko 도 평소처럼 복사
+# 노트북: 파이용 빌드 (크로스 컴파일)
+export CROSS_COMPILE=aarch64-linux-gnu-
+cd app && make clean && make                       # 파이용 게임 (공유 메모리 포함)
+cd ../viewer && make clean && make pong_bridge     # 파이용 pong_bridge
+scp ../app/pong pong_bridge 사용자@파이IP:~/        # 드라이버 .ko 도 평소처럼 복사
+
+# 노트북: 노트북용 뷰어·브리지 다시 빌드
+unset CROSS_COMPILE
+make clean && make
 
 # 노트북: 받을 준비 (먼저)
 pkill pong_mock              # 노트북에서 가짜 게임이 돌고 있으면 끔
@@ -153,7 +181,7 @@ hostname -I                  # 노트북 IP 확인 (예: 192.168.0.23)
 
 # 파이 (SSH): 드라이버를 평소처럼 insmod 한 뒤
 sudo ./pong                              # 터미널 1: 진짜 게임
-./pong_bridge_pi send 192.168.0.23       # 터미널 2: 노트북 IP
+./pong_bridge send 192.168.0.23          # 터미널 2: 노트북 IP
 ```
 
 - 노트북 방화벽이 켜져 있으면 `sudo ufw allow 5555/udp`

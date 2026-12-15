@@ -1,58 +1,64 @@
 # HDMI 뷰어 빌드
 #
-#   make                 노트북, 또는 데스크톱이 켜진 라즈베리 파이 (raylib 필요)
+#   make                 노트북, 또는 데스크톱이 켜진 라즈베리 파이 (창 모드)
 #   make PLATFORM=DRM    데스크톱 없이 콘솔로 부팅한 라즈베리 파이 (HDMI 전체 화면)
-#   make pi              노트북에서 파이용 pong_bridge_pi 만들기 (크로스 컴파일, raylib 불필요)
+#
+# VM 에서 크로스 컴파일 (app 처럼 CROSS_COMPILE 을 export 해 둔 상태)
+#   make pong_mock pong_bridge                  raylib 이 필요 없어 바로 됨
+#   make PLATFORM=DRM SYSROOT=~/pi-sysroot      hello_hdmi, pong_view 까지 전부
+#     SYSROOT: 파이의 /usr/include, /usr/lib 를 복사해 둔 폴더 (파이용 raylib 도 그 안에 설치)
 #
 # raylib 위치가 다르면: make RAYLIB_INC=... RAYLIB_LIB=...
-# 오브젝트(.o)를 따로 만들지 않고 소스에서 바로 빌드한다.
-# (노트북용과 파이용을 번갈아 빌드해도 서로 섞이지 않게)
+
+CC = $(CROSS_COMPILE)gcc
+PWD = $(CURDIR)
 
 PLATFORM   ?= DESKTOP
-RAYLIB_INC ?= /usr/local/include
-RAYLIB_LIB ?= /usr/local/lib
-PI_CROSS   ?= aarch64-linux-gnu-
+SYSROOT    ?=
+RAYLIB_INC ?= $(SYSROOT)/usr/local/include
+RAYLIB_LIB ?= $(SYSROOT)/usr/local/lib
 
-CC      = $(CROSS_COMPILE)gcc
-CFLAGS  = -Wall -Wextra -O2 -std=gnu99 -I../app -I../include
+CFLAGS = -Wall -Wextra -O2 -std=gnu99 -I../app -I../include
+
+# -static: PC 와 파이의 glibc 버전이 달라도 파이에서 실행되도록 정적 링크함
+# hello_hdmi, pong_view 는 GL·EGL 정적 라이브러리가 없어서 정적 링크가 안 됨
+#   → 크로스 컴파일 때는 SYSROOT(파이의 라이브러리)에 맞춰 링크함
+STATIC = -static
+
+ifneq ($(SYSROOT),)
+    RL_FLAGS = --sysroot=$(SYSROOT)
+endif
+RL_FLAGS += -I$(RAYLIB_INC)
 
 ifeq ($(PLATFORM),DRM)
-    VIEW_DEFS = -DVIEW_DRM=1
-    RL_LIBS   = -L$(RAYLIB_LIB) -lraylib -lGLESv2 -lEGL -lgbm -ldrm -lpthread -lrt -lm -ldl -latomic
+    CFLAGS += -DVIEW_DRM=1
+    RL_LIBS = -L$(RAYLIB_LIB) -lraylib -lGLESv2 -lEGL -lgbm -ldrm -lpthread -lrt -lm -ldl -latomic
 else
-    VIEW_DEFS =
-    RL_LIBS   = -L$(RAYLIB_LIB) -lraylib -lGL -lm -lpthread -ldl -lrt -lX11
+    RL_LIBS = -L$(RAYLIB_LIB) -lraylib -lGL -lm -lpthread -ldl -lrt -lX11
 endif
 
 APP = ../app
-HDRS = render.h interp.h $(APP)/view_shm.h $(APP)/game.h $(APP)/rank.h ../include/pong_dev.h
-
 VIEW_SRCS   = pong_view.c render.c interp.c $(APP)/view_shm.c $(APP)/rank.c
 MOCK_SRCS   = mock.c $(APP)/view_shm.c $(APP)/game.c $(APP)/ai.c $(APP)/rank.c
 BRIDGE_SRCS = bridge.c $(APP)/view_shm.c
+HDRS = render.h interp.h $(APP)/view_shm.h $(APP)/game.h $(APP)/rank.h ../include/pong_dev.h
 
 all: hello_hdmi pong_view pong_mock pong_bridge
 
 hello_hdmi: hello_hdmi.c
-	$(CC) $(CFLAGS) -I$(RAYLIB_INC) -o $@ $< $(RL_LIBS)
+	$(CC) $(CFLAGS) $(RL_FLAGS) -o hello_hdmi hello_hdmi.c $(RL_LIBS)
 
 pong_view: $(VIEW_SRCS) $(HDRS)
-	$(CC) $(CFLAGS) $(VIEW_DEFS) -I$(RAYLIB_INC) -o $@ $(VIEW_SRCS) $(RL_LIBS)
+	$(CC) $(CFLAGS) $(RL_FLAGS) -o pong_view $(VIEW_SRCS) $(RL_LIBS)
 
 # 가짜 게임과 전달 프로그램은 raylib 이 필요 없음
 pong_mock: $(MOCK_SRCS) $(HDRS)
-	$(CC) $(CFLAGS) -o $@ $(MOCK_SRCS) -lrt
+	$(CC) $(CFLAGS) $(STATIC) -o pong_mock $(MOCK_SRCS) -lrt
 
 pong_bridge: $(BRIDGE_SRCS) $(HDRS)
-	$(CC) $(CFLAGS) -o $@ $(BRIDGE_SRCS) -lrt
-
-# 파이용 전달 프로그램: 정적 링크라 파이에 복사해서 바로 실행 가능
-pi: pong_bridge_pi
-
-pong_bridge_pi: $(BRIDGE_SRCS) $(HDRS)
-	$(PI_CROSS)gcc $(CFLAGS) -static -o $@ $(BRIDGE_SRCS) -lrt
+	$(CC) $(CFLAGS) $(STATIC) -o pong_bridge $(BRIDGE_SRCS) -lrt
 
 clean:
-	rm -f *.o hello_hdmi pong_view pong_mock pong_bridge pong_bridge_pi
+	rm -f *.o hello_hdmi pong_view pong_mock pong_bridge
 
-.PHONY: all pi clean
+.PHONY: all clean
