@@ -1,21 +1,19 @@
-# 응용 프로그램 빌드 (라즈베리 파이에서 make)
-CC      ?= gcc
-CFLAGS  += -Wall -Wextra -O2 -I../include
-LDLIBS  += -pthread
+CC = $(CROSS_COMPILE)gcc
+PWD = $(CURDIR)
 
-SRCS = main.c game.c rank.c input.c display.c sound.c net.c
-OBJS = $(SRCS:.c=.o)
-TARGET = pong
+# -static: PC 와 파이의 glibc 버전이 달라도 파이에서 실행되도록 정적 링크함
+CFLAGS = -Wall -Wextra -O2 -static -I../include
+LDLIBS = -pthread
 
-all: $(TARGET)
+SRCS = main.c game.c rank.c view.c input.c output.c
+HDRS = game.h rank.h shared.h ../include/pong_dev.h
 
-$(TARGET): $(OBJS)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+all: pong
 
-%.o: %.c state.h game.h rank.h threads.h ../include/pong_dev.h
-	$(CC) $(CFLAGS) -c -o $@ $<
+pong: $(SRCS) $(HDRS)
+	$(CC) $(CFLAGS) -o pong $(SRCS) $(LDLIBS)
 
 clean:
-	rm -f $(OBJS) $(TARGET)
+	rm -f pong *.o
 
 .PHONY: all clean
