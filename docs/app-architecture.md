@@ -5,7 +5,7 @@
 
 ## 1. 파일별 역할
 
-`.c` 8개, `.h` 3개로 되어 있다.
+`.c` 9개, `.h` 4개로 되어 있다.
 
 | 파일 | 역할 | 장치·스레드 코드 |
 |---|---|---|
@@ -18,7 +18,8 @@
 | [input.c](../app/input.c) | 입력 스레드: 로터리 2개 읽기 | 있음 |
 | [output.c](../app/output.c) | 출력 스레드: 매트릭스, LCD, LED, 부저에 쓰기 | 있음 |
 | [ai_thread.c](../app/ai_thread.c) | AI 스레드: HARD의 3단계 시뮬레이션을 다른 코어에서 계산 | 있음 |
-| [main.c](../app/main.c) | 시작점: 장치 열기·닫기, 스레드 생성, 로직 루프 | 있음 |
+| [view_shm.h](../app/view_shm.h) / [view_shm.c](../app/view_shm.c) | HDMI 뷰어용 공유 메모리: 게임 상태를 매 프레임 `/dev/shm/pong_view`에 복사 | 있음 |
+| [main.c](../app/main.c) | 시작점: 장치 열기·닫기, 공유 메모리 만들기, 스레드 생성, 로직 루프 | 있음 |
 | [Makefile](../app/Makefile) | 빌드 (`make` 하면 실행 파일 `pong`) | |
 
 ### 1.1 나눈 기준
@@ -26,23 +27,25 @@
 **장치를 건드리는 코드와 건드리지 않는 코드를 나눴다.**
 
 - **위쪽 4개 모듈** (game, ai, rank, view): `open`, `read`, `write`, `ioctl`, `pthread`를 쓰지 않는다. 라즈베리 파이 없이 PC에서도 컴파일하고 테스트할 수 있다.
-- **아래쪽 4개 모듈** (input, output, ai_thread, main): 장치와 스레드를 다룬다. 게임 규칙은 모른 채 위 모듈의 함수를 부르기만 한다.
+- **아래쪽 5개 모듈** (input, output, ai_thread, view_shm, main): 장치, 스레드, 공유 메모리를 다룬다. 게임 규칙은 모른 채 위 모듈의 함수를 부르거나 `struct game`을 복사하기만 한다.
 
 파일 안에서만 쓰는 함수는 모두 `static`으로 숨겼다. 그래서 헤더에는 다른 파일이 실제로 부르는 함수만 남아 있다.
 
 ### 1.2 include 관계
 
 ```
-main.c ───► shared.h, rank.h
+main.c ───► shared.h, rank.h, view_shm.h
 input.c ──► shared.h
 output.c ─► shared.h
 ai_thread.c ► shared.h
+view_shm.c ► view_shm.h
 view.c ───► game.h, rank.h
 game.c ───► game.h, rank.h
 ai.c ─────► game.h
 rank.c ───► rank.h
 
 shared.h ─► game.h
+view_shm.h ► game.h     (struct game 을 그대로 공유 메모리에 넣음)
 rank.h ───► game.h      (NUM_LEVELS 상수)
 game.h ───► pong_dev.h  (MATRIX_COLS, MATRIX_ROWS)
 ```
@@ -62,6 +65,7 @@ main()
  ├─ srand(time)          서브 방향, CPU 실수 확률용
  ├─ rank_load()          ranking.txt 읽기 (없으면 빈 랭킹)
  ├─ state = ST_MODE      플레이어 선택 화면부터
+ ├─ view_shm_create()    HDMI 뷰어용 공유 메모리 (실패하면 경고만, 게임은 계속)
  ├─ 입력 스레드, 출력 스레드, AI 스레드 생성
  │
  ├─ while (running)      ← main 이 로직 스레드가 됨, 약 16ms 마다
@@ -69,7 +73,9 @@ main()
  │    ├─ logic_tick()    입력을 반영해 게임 한 프레임 진행
  │    ├─ 입력 버퍼 비우기, need_save 확인
  │    ├─ cpu_ask 가 늘었으면 게임 상태를 ai_req 에 복사하고 AI 스레드 깨우기
+ │    ├─ 게임 상태를 snap 에 복사
  │    ├─ 잠금 해제
+ │    ├─ view_shm_publish(snap)          ← 뷰어를 기다리지 않음
  │    └─ need_save 였으면 rank_save()   ← 파일 쓰기는 잠금 밖에서
  │
  ├─ AI 스레드 깨우기 (pthread_cond_broadcast), 세 스레드가 끝나기를 기다림 (pthread_join)
@@ -93,10 +99,12 @@ main()
                               │                                     ▲
                               ▼ 가져가며 비움                        │ 복사(snap)
                         [로직 스레드] ──logic_tick──► struct game ───┘
-                              │
-                              ▼ need_save 일 때
-                         ranking.txt
+                              │                           │
+                              ▼ need_save 일 때           ▼ 매 프레임 복사 (view_shm_publish)
+                         ranking.txt               /dev/shm/pong_view ──► HDMI 뷰어 (별도 프로세스)
 ```
+
+HDMI 뷰어(`viewer/pong_view`)는 다른 프로세스라서 스레드 표에 없다. 자세한 흐름은 [hdmi-viewer.md](hdmi-viewer.md)에 있다.
 
 AI 스레드는 로직 스레드와 조건 변수(`ai_cond`)로 주고받는다.
 
@@ -254,7 +262,21 @@ CPU가 움직일 수 있는 칸 수는 약 `react_y × BALL_TICKS ÷ move_ticks`
 |---|---|
 | `predict_x(s)` | 공이 위 줄(y = 0)에 닿을 때의 x를 `step_x`로 미리 계산 |
 | `cpu_new_ball(s)` | 공이 CPU 쪽으로 출발할 때마다 `miss_pct`% 확률로 `cpu_err`를 ±2로 정하고, `think`에 따라 `cpu_target`을 정함. 3단계는 먼저 `ai_aim`으로 정해 두고 `cpu_ask`를 늘려 AI 스레드에 계산을 요청 |
-| `cpu_update(s)` | 공이 위로 오고 `react_y`보다 위에 있으면 목표 = `cpu_target` + `cpu_err`, 아니면 가운데로 돌아감. `move_ticks` 프레임마다 목표 쪽으로 한 칸 |
+| `cpu_update(s)` | 공이 위로 오고 `react_y` 줄까지 올라왔으면(`ball_y <= react_y`) 목표 = `cpu_target` + `cpu_err`, 아니면 가운데로 돌아감. `move_ticks` 프레임마다 목표 쪽으로 한 칸 |
+
+**④ 경기 진행**
+
+| 함수 | 하는 일 |
+|---|---|
+| `serve(s, dy)` | 서브하는 쪽 패들 가운데 바로 앞에서 dy 방향으로 출발 (첫 서브는 랜덤으로 한쪽, 이후엔 점수를 딴 쪽). CPU 쪽으로 가면 `cpu_new_ball` |
+| `bounce(s, cell)` | 맞은 칸으로 방향 결정: 왼쪽 칸 → 왼쪽 45°, 가운데 → 직진, 오른쪽 칸 → 오른쪽 45° |
+| `match_end(s)` | 1P가 이기면 `ST_NAME`, 아니면 `ST_RESULT` |
+| `paddle_check(s, p)` | 맞음·놓침 판정. 다음 칸이나 지금 칸이 패들 3칸 안이면 맞은 것 (모서리에 스친 공도 인정) |
+| `ball_move(s)` | 패들 바로 앞 줄이면 `paddle_check`, 아니면 한 칸 이동 |
+| `match_start(s, mode)` | 패들 가운데, 목숨 5, 공 가운데, 시간 0, 카운트다운 시작 |
+| `logic_tick(s, rk, delta, press)` | **공개.** 한 프레임 진행. 맨 앞에서 `beep`을 1 줄이고 `switch (state)`로 상태별 처리 (2.3, 2.5 참고) |
+
+부저 길이는 `beep`에 프레임 수로 넣는다: 타격 3, 실점 15, 카운트다운 숫자마다 5. 부저를 실제로 켜고 끄는 건 출력 스레드다 (3.7).
 
 ### 3.2.1 ai.c — CPU 판단 2·3단계
 
@@ -275,20 +297,6 @@ CPU가 움직일 수 있는 칸 수는 약 `react_y × BALL_TICKS ÷ move_ticks`
 3. 다시 잠그고, 그 공이 아직 날아오는 중(`game.cpu_ask == 요청 번호`, 경기 중)일 때만 `cpu_target`을 덮어쓴다.
 
 난수는 `rand_r(&seed)`로 스레드마다 따로 쓴다.
-
-**④ 경기 진행**
-
-| 함수 | 하는 일 |
-|---|---|
-| `serve(s, dy)` | 서브하는 쪽 패들 가운데 바로 앞에서 dy 방향으로 출발 (첫 서브는 랜덤으로 한쪽, 이후엔 점수를 딴 쪽). CPU 쪽으로 가면 `cpu_new_ball` |
-| `bounce(s, cell)` | 맞은 칸으로 방향 결정: 왼쪽 칸 → 왼쪽 45°, 가운데 → 직진, 오른쪽 칸 → 오른쪽 45° |
-| `match_end(s)` | 1P가 이기면 `ST_NAME`, 아니면 `ST_RESULT` |
-| `paddle_check(s, p)` | 맞음·놓침 판정. 다음 칸이나 지금 칸이 패들 3칸 안이면 맞은 것 (모서리에 스친 공도 인정) |
-| `ball_move(s)` | 패들 바로 앞 줄이면 `paddle_check`, 아니면 한 칸 이동 |
-| `match_start(s, mode)` | 패들 가운데, 목숨 5, 공 가운데, 시간 0, 카운트다운 시작 |
-| `logic_tick(s, rk, delta, press)` | **공개.** 한 프레임 진행. 맨 앞에서 `beep`을 1 줄이고 `switch (state)`로 상태별 처리 (2.3, 2.5 참고) |
-
-부저 길이는 `beep`에 프레임 수로 넣는다: 타격 3, 실점 15, 카운트다운 숫자마다 5.
 
 ### 3.3 rank.h / rank.c — 랭킹
 
@@ -394,17 +402,44 @@ main.c에 `static struct shared sh` 하나만 있고, 스레드를 만들 때 `&
 - `logic_tick`, 입력 버퍼 비우기, `need_save` 확인을 **한 번의 잠금 안에서** 한다. 그래서 입력이 프레임 사이에 사라지지 않는다.
 - `rank_save`(파일 쓰기)는 잠금을 푼 뒤에 한다. 랭킹 표 `ranks`는 로직 스레드만 쓰므로 잠금 밖에서 읽어도 안전하다.
 - 3단계 요청(`cpu_ask`가 늘었는지 확인하고 `ai_req`에 복사)도 같은 잠금 안에서 한다. 계산은 AI 스레드가 잠금 밖에서 하므로 로직 프레임이 밀리지 않는다.
+- HDMI 뷰어용 복사는 잠금 안에서 `snap`에 복사만 하고, 공유 메모리에 쓰는 `view_shm_publish`는 잠금을 푼 뒤에 한다. 공유 메모리를 못 만들었으면(`view == NULL`) 경고만 띄우고 게임은 그대로 진행한다.
 - `running`이 0이 되면 루프가 모두 빠져나온다. 조건 변수에서 잠든 AI 스레드는 `pthread_cond_broadcast`로 깨운 뒤, 스레드가 끝나기를 기다리고 장치를 닫는다.
 
-### 3.9 Makefile
+### 3.9 view_shm.h / view_shm.c — HDMI 뷰어용 공유 메모리
+
+게임 상태를 다른 프로세스인 HDMI 뷰어(`viewer/pong_view`)에 넘긴다. 게임은 쓰기만 하고 뷰어를 기다리지 않는다.
+
+```c
+struct view_shm {
+	uint32_t magic;       /* 'PONG' */
+	uint32_t game_size;   /* sizeof(struct game): 게임과 뷰어가 같은 game.h 로 빌드됐는지 확인 */
+	uint32_t seq;         /* seqlock 번호 (홀수 = 쓰는 중) */
+	uint32_t frame_no;    /* 게임이 쓴 프레임 수: 멈춰 있으면 게임이 꺼진 것 */
+	struct game game;
+};
+```
+
+| 함수 | 쓰는 쪽 | 하는 일 |
+|---|---|---|
+| `view_shm_create()` | 게임 | `/dev/shm/pong_view`를 만들고 `flock`으로 잠금. 쓰는 프로그램이 이미 있으면 `NULL` (`errno = EBUSY`) |
+| `view_shm_publish(p, g)` | 게임 | seq를 홀수로 → `struct game` 복사, `frame_no` + 1 → seq를 짝수로. `p`가 `NULL`이면 아무것도 안 함 |
+| `view_shm_attach()` | 뷰어 | 읽기 전용으로 붙음. magic이나 `game_size`가 다르면 `NULL` |
+| `view_shm_read(p, out, frame_no)` | 뷰어 | seq가 짝수이고 복사 전후로 같을 때만 성공 (최대 100번 다시 시도) |
+
+`struct game`을 바꾸면 크기가 달라지므로 게임과 뷰어를 둘 다 다시 빌드해야 한다. 공유 메모리 이름은 환경 변수 `PONG_VIEW_SHM=/다른이름`으로 바꿀 수 있다(테스트용).
+
+### 3.10 Makefile
 
 ```
 make          # 실행 파일 pong
-make clean    # .o 와 pong 삭제
+make clean    # pong 삭제
 sudo ./pong   # 드라이버 모듈(insmod)을 먼저 올려 둘 것
 ```
 
-헤더(`HDRS`)가 바뀌면 모든 `.c`를 다시 컴파일한다.
+- 오브젝트(`.o`)를 따로 만들지 않고 `SRCS` 전체를 한 번에 컴파일한다. 소스나 헤더(`HDRS`)가 하나라도 바뀌면 전부 다시 빌드한다.
+- `CC = $(CROSS_COMPILE)gcc`: VM에서 `export CROSS_COMPILE=aarch64-linux-gnu-`를 해 두면 파이용으로 크로스 컴파일한다.
+- `-static`: PC와 파이의 glibc 버전이 달라도 파이에서 실행되도록 정적 링크한다.
+- `LDLIBS = -pthread -lrt`: 스레드와 공유 메모리(`shm_open`)용이다.
 
 ---
 
@@ -421,3 +456,4 @@ sudo ./pong   # 드라이버 모듈(insmod)을 먼저 올려 둘 것
 | 효과음 길이 | game.c에서 `beep =` 하는 곳 (타격, 실점, 카운트다운) |
 | LCD 문구 | view.c `build_lcd` |
 | 랭킹 개수, 파일 이름 | rank.h `RANK_MAX`, `RANK_FILE` |
+| `struct game` 필드 추가·변경 | game.h. HDMI 뷰어도 같은 game.h로 다시 빌드해야 함 (크기가 다르면 뷰어가 `WAITING FOR GAME`에 멈춤) |

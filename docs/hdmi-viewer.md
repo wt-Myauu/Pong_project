@@ -17,6 +17,7 @@ flowchart LR
         subgraph GAME["app/pong (게임 프로세스)"]
             IN["입력 스레드"] --> LOGIC["로직 스레드 (main)<br/>logic_tick 16ms"]
             LOGIC --> OUT["출력 스레드"]
+            LOGIC <--> AI["AI 스레드<br/>(HARD 시뮬레이션)"]
         end
         OUT --> DEV["/dev/matrix, lcd, led, buzzer"]
         LOGIC -- "view_shm_publish<br/>(매 프레임 복사)" --> SHM[("/dev/shm/pong_view<br/>공유 메모리")]
@@ -53,7 +54,8 @@ flowchart TD
     C2 --> L
     L["while (running)"] --> M["잠금"]
     M --> N["logic_tick()"]
-    N --> O["snap = sh.game (복사)"]
+    N --> N2["입력 버퍼 비우기, need_save 확인<br/>HARD 면 AI 스레드에 요청"]
+    N2 --> O["snap = sh.game (복사)"]
     O --> P["잠금 해제"]
     P --> Q["view_shm_publish(view, &snap)<br/>view 가 NULL 이면 아무것도 안 함"]
     Q --> R["need_save 면 rank_save()"]
