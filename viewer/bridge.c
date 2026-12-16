@@ -111,7 +111,7 @@ static int run_recv(int port)
 	int sock = socket(AF_INET, SOCK_DGRAM, 0);
 
 	if (!shm) {
-		perror("공유 메모리 만들기 실패 (pong_mock 이 켜져 있으면 pkill pong_mock 으로 끄세요)");
+		perror("공유 메모리 만들기 실패 (pong 이 켜져 있으면 끄세요)");
 		return 1;
 	}
 	if (sock < 0) {

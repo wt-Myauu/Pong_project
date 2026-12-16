@@ -18,8 +18,6 @@ app/pong (게임)                          viewer/pong_view (뷰어)
 | `viewer/pong_view.c` | 뷰어 시작점: 창 열기, 매 프레임 읽고 그리기, 게임 꺼짐 감지 |
 | `viewer/interp.c/.h` | 격자 좌표를 칸 사이에서 부드럽게 (공, 패들) |
 | `viewer/render.c/.h` | 경기장·패들·공·정보 패널·메뉴 화면 그리기 |
-| `viewer/mock.c` | 파이 없이 개발용: 진짜 `game.c` 규칙 + 자동 입력으로 공유 메모리에 씀 |
-| `viewer/hello_hdmi.c` | 1단계: raylib 이 HDMI 에 그릴 수 있는지만 확인 |
 
 ### 왜 스레드가 아니라 별도 프로세스인가
 
@@ -39,15 +37,10 @@ app/pong (게임)                          viewer/pong_view (뷰어)
 ## 화면 방향 맞추기 (세로 2x3 매트릭스)
 
 게임 로직은 가로 24 x 세로 16 격자지만, 실제 매트릭스는 세로로 2x3 (가로 16 x 세로 24) 으로 세워 둔다.
-모니터도 실제 매트릭스와 같은 방향으로 보여야 하므로, 매트릭스 테스트에서 본 모양을 뷰어에 알려 준다.
+모니터도 실제 매트릭스와 같은 방향으로 보여야 하므로, 매트릭스에서 로직의 (0,0) 칸이 어디에 보이는지 뷰어에 알려 준다.
+게임(`sudo ./pong`)을 켠 채로 아래 코드를 바꿔 가며 뷰어를 실행해 보고, 매트릭스와 같은 모양으로 보이는 코드를 고른다.
 
-```sh
-cd drivers/matrix/test/matrix && make && sudo ./test_matrix corner
-```
-
-매트릭스에 (0,0) 칸과, 거기서 뻗은 3칸 막대·2칸 막대가 보인다. 이걸 보고 방향 코드를 고른다.
-
-| (0,0) 이 보이는 곳 | 3칸 막대가 세로로 | 3칸 막대가 가로로 |
+| (0,0) 이 보이는 곳 | 로직의 가로(x, 24칸)가 세로로 | 로직의 가로(x, 24칸)가 가로로 |
 |---|---|---|
 | 왼쪽 위 | `TL-v` | `TL-h` |
 | 오른쪽 위 | `TR-v` (기본값) | `TR-h` |
@@ -58,10 +51,10 @@ cd drivers/matrix/test/matrix && make && sudo ./test_matrix corner
 ./pong_view --orient BL-v
 ```
 
-세로 2x3 이면 3칸 막대는 세로로 보이므로 `-v` 중 하나다. 맞는 코드를 찾으면 `render.h` 의 `ORIENT_DEFAULT` 를 바꿔 둔다.
+세로 2x3 이면 `-v` 중 하나다. 맞는 코드를 찾으면 `render.h` 의 `ORIENT_DEFAULT` 를 바꿔 둔다.
 방향이 맞으면 매트릭스와 모니터에서 1P 패들이 같은 쪽에 보이고, 공도 같은 쪽으로 움직인다.
 
-## 1단계: 라즈베리 파이에서 raylib 확인 (가장 먼저)
+## 1단계: 라즈베리 파이에 raylib 설치 (가장 먼저)
 
 ### 1-1. 데스크톱이 켜져 있는지 확인
 
@@ -95,35 +88,23 @@ make PLATFORM=PLATFORM_DESKTOP GRAPHICS=GRAPHICS_API_OPENGL_21   # 파이 4 는 
 sudo make install
 ```
 
-### 1-3. hello_hdmi 실행
+### 1-3. 뷰어 실행이 안 될 때 자주 나는 문제
 
-```sh
-cd viewer
-make hello_hdmi              # 데스크톱 빌드
-make hello_hdmi PLATFORM=DRM # DRM 빌드
-./hello_hdmi
-```
-
-**성공 기준**: 모니터에 하늘색 사각형이 좌우로 움직이고, 10초 뒤 터미널에
-`해상도 1920 x 1080, 평균 60.0 FPS` 비슷하게 찍힌다.
-
-**자주 나는 문제**
 - DRM 빌드인데 `DISPLAY: Failed to ...`: 데스크톱이 켜져 있으면 화면을 잡을 수 없다.
   `sudo systemctl stop lightdm` 후 다시 실행하거나 데스크톱 빌드를 쓴다.
-- 권한 오류: `groups` 에 `video`, `render` 가 있는지 확인. 없으면 `sudo ./hello_hdmi` 로 한 번 확인.
-- 데스크톱 빌드에서 창이 안 뜸: SSH 로 실행했다면 `DISPLAY=:0 ./hello_hdmi`.
+- 권한 오류: `groups` 에 `video`, `render` 가 있는지 확인. 없으면 `sudo ./pong_view` 로 한 번 확인.
+- 데스크톱 빌드에서 창이 안 뜸: SSH 로 실행했다면 `DISPLAY=:0 ./pong_view`.
 
 ## 2~3단계: 뷰어 실행
 
 ```sh
 cd viewer
 make                         # 또는 make PLATFORM=DRM
-./pong_mock &                # 가짜 게임 (1P EASY). ./pong_mock 2p, ./pong_mock 1p 2 도 가능
 ./pong_view                  # 전체 화면으로 열림 (F11: 창 ↔ 전체 화면, ESC: 끝내기)
 ./pong_view --window         # 1280x720 창으로 열기 (터미널과 같이 볼 때)
 ```
 
-노트북(리눅스·맥)에서도 raylib 만 설치하면 똑같이 `make` → `./pong_mock &` → `./pong_view` 로 개발할 수 있다.
+게임이 켜져 있지 않으면 뷰어에는 `WAITING FOR GAME` 이 뜬다.
 
 ### 진짜 게임과 함께
 
@@ -142,12 +123,12 @@ cd viewer && ./pong_view           # 터미널 2 (SSH 로 실행해도 됨)
 export CROSS_COMPILE=aarch64-linux-gnu-
 cd viewer
 make clean
-make pong_mock pong_bridge                    # raylib 이 필요 없어 바로 됨 (정적 링크)
-make PLATFORM=DRM SYSROOT=~/pi-sysroot        # hello_hdmi, pong_view 까지 전부
-scp pong_view pong_mock pong_bridge 사용자@파이IP:~/
+make pong_bridge                              # raylib 이 필요 없어 바로 됨 (정적 링크)
+make PLATFORM=DRM SYSROOT=~/pi-sysroot        # pong_view 까지 전부
+scp pong_view pong_bridge 사용자@파이IP:~/
 ```
 
-- `pong_view`, `hello_hdmi` 는 GL·EGL 정적 라이브러리가 없어서 정적 링크가 안 된다.
+- `pong_view` 는 GL·EGL 정적 라이브러리가 없어서 정적 링크가 안 된다.
   그래서 파이의 라이브러리를 복사해 둔 폴더(SYSROOT)에 맞춰 링크한다.
 - SYSROOT 만들기: 파이에 1-2 의 **DRM 빌드**로 raylib 을 설치한 뒤, 파이의 `/usr/include`, `/usr/lib`, `/usr/local` 을 VM 의 `~/pi-sysroot/usr/` 아래로 복사한다.
   ```sh
@@ -174,7 +155,6 @@ unset CROSS_COMPILE
 make clean && make
 
 # 노트북: 받을 준비 (먼저)
-pkill pong_mock              # 노트북에서 가짜 게임이 돌고 있으면 끔
 hostname -I                  # 노트북 IP 확인 (예: 192.168.0.23)
 ./pong_bridge recv &
 ./pong_view --window
@@ -186,12 +166,11 @@ sudo ./pong                              # 터미널 1: 진짜 게임
 
 - 노트북 방화벽이 켜져 있으면 `sudo ufw allow 5555/udp`
 - 파이와 노트북은 같은 와이파이에 있어야 한다.
-- 공유 메모리에 쓰는 프로그램(`pong`, `pong_mock`, `pong_bridge recv`)은 한 컴퓨터에서 하나만 켤 수 있다.
+- 공유 메모리에 쓰는 프로그램(`pong`, `pong_bridge recv`)은 한 컴퓨터에서 하나만 켤 수 있다.
   둘째 것은 `Device or resource busy` 를 띄우고 끝난다 (게임 `pong` 은 경고만 띄우고 게임은 계속).
 
 ### 확인할 것 (완료 기준)
 
-- [ ] 모니터 60fps 근처 (`hello_hdmi` 결과)
 - [ ] 뷰어를 켜고 꺼도 매트릭스 화면과 게임 속도가 그대로
 - [ ] HDMI 를 뽑거나 `pkill pong_view` 해도 게임은 계속
 - [ ] 게임을 끄면 뷰어에 `GAME NOT RUNNING`

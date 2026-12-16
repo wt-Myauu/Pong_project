@@ -1,6 +1,6 @@
 CC = $(CROSS_COMPILE)gcc
 LD = $(CROSS_COMPILE)ld
-KDIR ?= /home/hyun/linux
+KDIR ?= $(HOME)/linux
 PWD = $(CURDIR)
 
 obj-m = led.o
