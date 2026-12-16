@@ -112,7 +112,7 @@ flowchart LR
 
 - 모든 좌표는 가상 화면 1920x1080 기준이고, 실제 창 크기에 맞춰 `Camera2D` 로 늘이거나 줄인다.
 - 실제 매트릭스는 세로 2x3 이라서, 로직의 24x16 격자를 돌려서 그린다.
-  방향은 `test_matrix corner` 로 확인해 `--orient` 로 지정한다 (기본 `TR-v`).
+  방향은 매트릭스와 모니터의 패들 위치를 비교해 `--orient` 로 지정한다 (기본 `TR-v`).
 
 ---
 
@@ -136,7 +136,7 @@ sequenceDiagram
 ```
 
 **쓰는 프로그램은 한 컴퓨터에 하나만**: `view_shm_create()` 가 파일에 잠금(`flock`)을 건다.
-`pong`, `pong_mock`, `pong_bridge recv` 중 둘째로 켠 것은 `Device or resource busy` 로 실패한다.
+`pong`, `pong_bridge recv` 중 둘째로 켠 것은 `Device or resource busy` 로 실패한다.
 (잠금이 없으면 두 게임이 번갈아 써서 화면이 프레임마다 바뀌는 문제가 생긴다.)
 
 ---
@@ -182,7 +182,7 @@ flowchart LR
     SEND -- "UDP 5555 (약 60번/초)" --> RECV
 ```
 
-노트북에서는 `pong_bridge recv` 가 게임 대신 공유 메모리에 쓰는 프로그램이 된다. 그래서 노트북의 `pong_mock` 과 동시에 켤 수 없다.
+노트북에서는 `pong_bridge recv` 가 게임 대신 공유 메모리에 쓰는 프로그램이 된다.
 
 ---
 
@@ -190,14 +190,13 @@ flowchart LR
 
 | 하고 싶은 것 | 실행 |
 |---|---|
-| 노트북에서 화면 개발 | `./pong_mock &` → `./pong_view` |
 | 파이에서 발표용 실행 | `sudo ./pong` (app) → `./pong_view` (viewer) |
 | 파이 게임을 노트북에서 보기 | 노트북 `./pong_bridge recv &` → `./pong_view`, 파이 `./pong_bridge send 노트북IP` |
 
 | 증상 | 원인 | 해결 |
 |---|---|---|
 | 계속 `WAITING FOR GAME` | 게임이 안 켜짐, 또는 게임과 뷰어가 다른 `game.h` 로 빌드됨 | 게임 실행 확인, `make clean && make` |
-| 화면이 프레임마다 다른 게임으로 바뀜 | 쓰는 프로그램이 둘 이상 (예전 버전) | `pkill pong_mock` 후 하나만 실행 (지금 버전은 잠금으로 막음) |
-| `Device or resource busy` | 다른 게임·`pong_mock`·`pong_bridge recv` 가 이미 켜져 있음 | `pgrep -a pong` 으로 찾아서 끔 |
+| 화면이 프레임마다 다른 게임으로 바뀜 | 쓰는 프로그램이 둘 이상 (예전 버전) | 하나만 실행 (지금 버전은 잠금으로 막음) |
+| `Device or resource busy` | 다른 게임·`pong_bridge recv` 가 이미 켜져 있음 | `pgrep -a pong` 으로 찾아서 끔 |
 | `GAME NOT RUNNING` | 게임이 꺼짐 | 게임 다시 실행 |
 | 노트북에서 브리지 화면이 안 나옴 | 다른 와이파이, 방화벽, IP 틀림 | 같은 와이파이 확인, `sudo ufw allow 5555/udp`, `hostname -I` |

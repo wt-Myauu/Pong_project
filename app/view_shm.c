@@ -25,7 +25,7 @@ struct view_shm *view_shm_create(void)
 
 	if (fd < 0)
 		return NULL;
-	/* 쓰는 프로그램은 하나만: 다른 게임(pong, pong_mock, pong_bridge recv)이
+	/* 쓰는 프로그램은 하나만: 다른 게임(pong, pong_bridge recv)이
 	 * 이미 쓰고 있으면 실패 (errno = EBUSY). 잠금은 프로그램이 끝날 때 저절로 풀림 */
 	if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
 		close(fd);

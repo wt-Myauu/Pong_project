@@ -19,9 +19,7 @@
 
 | 파일 | 하는 일 | raylib 필요 |
 |---|---|---|
-| `hello_hdmi` | 모니터에 사각형을 10초간 띄워 화면 출력이 되는지만 확인 | 예 |
 | `pong_view` | 게임 상태를 읽어 HDMI 화면에 그리는 뷰어 | 예 |
-| `pong_mock` | 하드웨어 없이 가짜 게임을 자동으로 돌림 (뷰어 테스트용) | 아니요 |
 | `pong` | 진짜 게임 (매트릭스, LCD, 로터리 등 드라이버 필요) | 아니요 |
 
 ## 이 문서에서 쓰는 표시
@@ -29,7 +27,7 @@
 - `[VM]`: VM 우분투 터미널에서 실행
 - `[파이]`: 라즈베리 파이 터미널에서 실행 (모니터에 연결된 키보드나 SSH 접속)
 - `<파이IP>`: 내 파이의 IP 주소로 바꿔서 입력 (예: `192.168.200.100`)
-- `<사용자>`: 파이 로그인 이름으로 바꿔서 입력 (예: `hyun`)
+- `<사용자>`: 파이 로그인 이름으로 바꿔서 입력 (예: `pi`)
 
 ---
 
@@ -196,16 +194,16 @@ raylib을 **DRM 방식**(데스크톱 없이 HDMI에 직접 출력)으로 빌드
 ```sh
 [VM] make PLATFORM=DRM SYSROOT=~/pi-sysroot
 ```
-뷰어 프로그램 4개(`hello_hdmi`, `pong_view`, `pong_mock`, `pong_bridge`)를 파이용으로 빌드합니다.
+뷰어 프로그램 2개(`pong_view`, `pong_bridge`)를 파이용으로 빌드합니다.
 - `PLATFORM=DRM`: 데스크톱 없이 HDMI에 직접 출력하는 방식으로 빌드합니다.
 - `SYSROOT=~/pi-sysroot`: 3단계에서 만든 파이 라이브러리 복사본을 참고합니다.
 
 ```sh
-[VM] file hello_hdmi pong_view pong_mock
+[VM] file pong_view
 ```
 만들어진 파일이 어떤 CPU용인지 보여 줍니다. 모두 `ARM aarch64`가 나와야 합니다. `x86-64`가 나오면 1-1단계의 환경 변수 설정을 안 한 것입니다.
 
-진짜 게임까지 테스트하려면 게임도 빌드합니다(6-4단계에서 사용).
+게임도 빌드합니다(6단계에서 사용).
 ```sh
 [VM] cd ~/Pong_project/app
 [VM] make clean && make
@@ -225,9 +223,9 @@ raylib을 **DRM 방식**(데스크톱 없이 HDMI에 직접 출력)으로 빌드
 
 ```sh
 [VM] cd ~/Pong_project
-[VM] scp viewer/hello_hdmi viewer/pong_view viewer/pong_mock app/pong <사용자>@<파이IP>:~/pong_test/
+[VM] scp viewer/pong_view app/pong <사용자>@<파이IP>:~/pong_test/
 ```
-VM의 실행 파일 4개를 파이의 `~/pong_test` 폴더로 복사합니다. 경로가 `viewer/...`, `app/...`로 시작하므로 반드시 프로젝트 최상위 폴더(`~/Pong_project`)에서 실행하세요.
+VM의 실행 파일 2개를 파이의 `~/pong_test` 폴더로 복사합니다. 경로가 `viewer/...`, `app/...`로 시작하므로 반드시 프로젝트 최상위 폴더(`~/Pong_project`)에서 실행하세요.
 
 ---
 
@@ -240,59 +238,30 @@ VM의 실행 파일 4개를 파이의 `~/pong_test` 폴더로 복사합니다. �
 ```
 실행 파일을 복사한 폴더로 이동합니다.
 
-### 6-1. 화면 출력 확인 (`hello_hdmi`)
-
-```sh
-[파이] sudo ./hello_hdmi
-```
-모니터에 사각형을 10초 동안 띄웁니다. `sudo`는 GPU와 화면 장치(`/dev/dri`)에 접근하려고 관리자 권한으로 실행하는 것입니다.
-
-**성공하면**: 모니터에 하늘색 사각형이 좌우로 움직이고 `raylib OK`가 보입니다. 10초 뒤 터미널에 `해상도 1920 x 1080, 평균 60.0 FPS` 비슷한 줄이 찍힙니다.
-
-### 6-2. 가짜 게임으로 뷰어 확인 (`pong_mock` + `pong_view`)
-
-```sh
-[파이] ./pong_mock &
-```
-가짜 게임을 **백그라운드**로 실행합니다. 끝에 붙은 `&` 덕분에 바로 다음 명령을 입력할 수 있습니다. 하드웨어 없이 진짜 게임 규칙으로 1P(EASY)가 자동으로 플레이되고, 게임 상태를 공유 메모리(`/dev/shm/pong_view`)에 씁니다.
-- `./pong_mock 2p`: 2인용 모드로 실행
-- `./pong_mock 1p 2`: 1인용, 레벨 2로 실행
-
-```sh
-[파이] sudo ./pong_view
-```
-공유 메모리에서 게임 상태를 읽어 HDMI 전체 화면으로 그립니다.
-
-**성공하면**: 모니터에 경기장, 패들, 움직이는 공이 보입니다. **ESC**를 누르면 끝납니다.
-
-```sh
-[파이] pkill pong_mock
-```
-백그라운드로 돌던 가짜 게임을 끕니다.
-
-### 6-3. 화면 방향 맞추기 (매트릭스가 연결된 경우)
-
-실제 LED 매트릭스는 세로로 세워 두기 때문에, 모니터 화면도 같은 방향으로 보이게 맞춰야 합니다. 매트릭스 드라이버를 올리고 방향 테스트를 하는 방법은 [drivers/matrix/README.md](../drivers/matrix/README.md)를 참고하세요. 매트릭스에 보이는 (0,0) 칸의 위치를 보고 아래처럼 방향 코드를 바꿔 가며 실행합니다.
-
-```sh
-[파이] ./pong_mock &
-[파이] sudo ./pong_view --orient BL-v
-```
-`--orient` 뒤의 코드로 화면 방향을 정합니다. `TL`(왼쪽 위), `TR`(오른쪽 위), `BL`(왼쪽 아래), `BR`(오른쪽 아래) 중 (0,0)이 보이는 곳을 고르고, 세로로 세웠으면 `-v`를 붙입니다. 기본값은 `TR-v`입니다. 맞는 코드를 찾으면 `viewer/render.h`의 `ORIENT_DEFAULT`를 그 값으로 바꿔 두세요.
-
-### 6-4. 진짜 게임과 함께 (드라이버가 모두 준비된 경우)
+### 6-1. 진짜 게임과 함께 (드라이버가 모두 준비된 경우)
 
 진짜 게임 `pong`은 `/dev/matrix`, `/dev/lcd`, `/dev/led`, `/dev/buzzer`, `/dev/rotary0`, `/dev/rotary1` 장치를 씁니다. 각 드라이버(`.ko`)를 먼저 `sudo insmod`로 올려 두세요(각 `drivers/*/` 폴더 참고).
 
 ```sh
 [파이] sudo ./pong
 ```
-**터미널 1**에서 진짜 게임을 실행합니다. 매트릭스·LCD·LED에는 게임이 직접 그리고, 게임 상태는 공유 메모리에도 씁니다.
+**터미널 1**에서 진짜 게임을 실행합니다. 매트릭스·LCD·LED에는 게임이 직접 그리고, 게임 상태는 공유 메모리(`/dev/shm/pong_view`)에도 씁니다.
 
 ```sh
 [파이] sudo ./pong_view
 ```
-**터미널 2**(SSH로 하나 더 접속)에서 뷰어를 실행합니다. 매트릭스와 모니터에 같은 게임이 보이면 성공입니다. 게임을 끄면 모니터에 `GAME NOT RUNNING`이 뜹니다.
+**터미널 2**(SSH로 하나 더 접속)에서 뷰어를 실행합니다. 공유 메모리에서 게임 상태를 읽어 HDMI 전체 화면으로 그립니다. `sudo`는 GPU와 화면 장치(`/dev/dri`)에 접근하려고 관리자 권한으로 실행하는 것입니다.
+
+**성공하면**: 매트릭스와 모니터에 같은 게임이 보입니다. 뷰어는 **ESC**로 끝내고, 게임을 끄면 모니터에 `GAME NOT RUNNING`이 뜹니다.
+
+### 6-2. 화면 방향 맞추기
+
+실제 LED 매트릭스는 세로로 세워 두기 때문에, 모니터 화면도 같은 방향으로 보이게 맞춰야 합니다. 6-1처럼 게임을 켠 채로 방향 코드를 바꿔 가며 뷰어를 실행합니다.
+
+```sh
+[파이] sudo ./pong_view --orient BL-v
+```
+`--orient` 뒤의 코드로 화면 방향을 정합니다. 매트릭스에서 로직의 (0,0) 칸이 보이는 곳에 따라 `TL`(왼쪽 위), `TR`(오른쪽 위), `BL`(왼쪽 아래), `BR`(오른쪽 아래) 중 하나를 고르고, 세로로 세웠으면 `-v`를 붙입니다. 기본값은 `TR-v`입니다. 매트릭스와 모니터에서 1P 패들이 같은 쪽에 보이고 공이 같은 쪽으로 움직이면 맞는 코드입니다. 찾으면 `viewer/render.h`의 `ORIENT_DEFAULT`를 그 값으로 바꿔 두세요.
 
 ---
 
@@ -310,7 +279,7 @@ VM의 실행 파일 4개를 파이의 `~/pong_test` 폴더로 복사합니다. �
 | `Failed to find a suitable EGL config` | raylib 5.5와 최신 Mesa가 맞지 않음 | 2단계를 master로 다시 설치 → 3단계 rsync → 4단계 다시 빌드 |
 | `DISPLAY: Failed to ...`, 화면을 못 잡음 | 데스크톱이 실행 중 | `sudo systemctl stop lightdm` 또는 0-1단계대로 콘솔 부팅 |
 | `Permission denied` (`/dev/dri`) | 권한 부족 | `sudo`로 실행 |
-| `pong_view`에 `GAME NOT RUNNING` | 게임이나 `pong_mock`이 안 돌고 있음 | 6-2단계 `./pong_mock &` 먼저 |
+| `pong_view`에 `GAME NOT RUNNING` | 게임이 안 돌고 있음 | 6-1단계 `sudo ./pong` 먼저 |
 | `mkdir: ... File exists` | 같은 이름의 파일이 있음 | 5단계에서 다른 폴더 이름 사용 |
 
 GPU 상태를 직접 확인하고 싶으면 아래 명령을 실행하세요.
